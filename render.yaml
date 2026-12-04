@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: seo-master-pro
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
