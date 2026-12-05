@@ -1,57 +1,46 @@
 # SEO Master Pro
 
-SEO keyword research, website audit and live backlink research workspace built with FastAPI, HTML/CSS/JavaScript and SQLite.
+SEO keyword research, website audit and backlink research workspace built with FastAPI, HTML/CSS/JavaScript and SQLite.
 
-## Public Backlink Checker — URL only
+## Free-first provider setup
 
-Visitors paste a domain, subdomain or page URL and click **Check backlinks**. No visitor account, passcode, private key, API key or CSV upload is required.
+The app does not send paid DataForSEO requests. DataForSEO credentials are not required and are not read by the active application.
 
-The checker calls DataForSEO from the server and shows:
-- Total live backlinks.
-- Referring domains and referring pages.
-- New backlinks detected in the current UTC day.
-- Lost backlinks detected in the current UTC day.
-- New/lost referring domains for the current UTC day.
-- Actual API cost returned by DataForSEO for each check.
+### Keyword research
+- Google Autocomplete provides suggested search phrases.
+- Suggestions are phrase ideas, not verified monthly search volume.
+- Search volume, CPC and keyword difficulty are not fabricated.
 
-### One-time owner setup (not shown to visitors)
+### Backlink prospect discovery
+- Uses free public DuckDuckGo HTML search by default to find potential publisher websites.
+- An optional SerpApi Google Search key can be configured on the server as `SERPAPI_API_KEY`. SerpApi currently advertises a limited free tier; usage and any billing depend on the account plan attached to the key.
+- Results are possible websites to review, not confirmed backlinks or placements.
+- The app does not publish or submit links automatically.
 
-The site owner must configure the DataForSEO API login and password as server-side Render Environment variables:
-- `DATAFORSEO_LOGIN`
-- `DATAFORSEO_PASSWORD`
+### Backlink profile data
+- Public backlink lookup uses OpenPageScore / Common Crawl free domain-level link graph data.
+- It reports referring-domain graph signals from crawl releases, not complete individual backlink totals, referring pages, or daily new/lost link events.
+- The Bing Webmaster API scan can retrieve data for a website that is verified in the Bing Webmaster account. The API key is supplied per scan and is not saved to the server database.
+- CSV import is available for backlink exports from Google Search Console or other tools.
 
-Obtain the credentials from https://app.dataforseo.com/api-access. Never put them in the browser or GitHub. Visitors only enter a website URL.
-
-### Cost and public-use limits
-
-DataForSEO charges for Backlinks API requests and returned rows. Each lookup makes one live-summary call and one daily-timeseries call. The current provider-reported cost is displayed after the check. See https://dataforseo.com/pricing/backlinks/backlinks.
-
-To limit unexpected charges, the public endpoint defaults to 5 checks per client IP per hour and 50 checks across the service per UTC day. These in-memory limits reset if the service restarts and are a basic guardrail, not a full production-grade quota system. You can adjust the defaults with Render Environment variables `BACKLINK_PER_IP_PER_HOUR` and `BACKLINK_GLOBAL_PER_DAY`.
-
-### Meaning of “new backlinks today”
-
-DataForSEO's daily time series reports backlinks its crawler/index first detected during each UTC day. This is a provider-discovery date, not proof that the website owner published the link on that date. The current day's data may not be available immediately; when it is missing, the UI displays “Not reported yet,” not zero.
-
-The total backlink count is the provider's current **live** index count. Counts can differ from Ahrefs, Semrush and other crawlers because their indexes and link-status rules differ.
-
-## Free alternative
-
-`GET /api/backlinks/opensource?url=example.com` returns OpenPageScore / Common Crawl domain-level referring-domain data. It does not return individual backlink totals or daily link changes.
-
-## Other features
-
-- Google Autocomplete keyword suggestions with country and language options.
+### Other features
 - On-page SEO checklist for public HTML pages.
 - Competitor page inspection.
 - Saved research reports in SQLite.
-- CSV export of keyword research from the browser.
+- CSV export of keyword research.
 - Google Trends exploration links.
 
-Keyword autocomplete suggestions are search phrase ideas, not verified monthly search volume. Monthly volume, CPC and true keyword difficulty require an authorized data provider; the app does not invent these figures.
+## Optional SerpApi setup
+
+To use structured Google organic search results instead of the free DuckDuckGo fallback, create a SerpApi account and set the key as a server-side Render environment variable:
+
+- `SERPAPI_API_KEY`
+
+Do not put this key in the browser or commit it to GitHub. The app automatically uses the free DuckDuckGo search when the key is absent or SerpApi is unavailable. SerpApi usage is subject to the plan associated with the supplied account key.
 
 ## Deployment
 
-The repository includes `render.yaml` and a Dockerfile. The app serves the frontend at `/` and the health endpoint at `/api/health`.
+The repository includes `render.yaml` and a Dockerfile. The app serves the frontend at `/`, the health endpoint at `/api/health`, and provider capability information at `/api/providers/status`.
 
 ## Free hosting note
 
