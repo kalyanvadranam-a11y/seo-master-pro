@@ -53,11 +53,11 @@
   <input id="backlink-audit-file" class="file-field grow" type="file" accept=".csv,.tsv,.txt,.xlsx,.docx,.pdf">
   <button id="backlink-audit-button" class="btn" onclick="analyzeBacklinkFile()">Analyze backlinks</button>
  </div>
- <div class="hint">Target website is optional when your document contains Target URL / Destination URL. Maximum file size: 10 MB.</div>
+ <div class="hint">Target website is optional when your document contains Target URL / Destination URL. GA4 exports can use Page referrer + Views/Sessions. Maximum file size: 10 MB.</div>
  <div class="status" id="backlink-audit-status" aria-live="polite"></div>
 </div>
 <div id="backlink-audit-results" class="hidden" style="margin-top:16px"></div>
-<div class="notice"><b>Important:</b> The audit checks the source URL against the Target URL in the same row. “Link found live” means the backlink is currently visible on that page; it does not prove a publisher has manually approved it. Real page views require an analytics report and are never guessed.</div>
+<div class="notice"><b>Important:</b> YES means the target link is currently present in the source page HTML; NO means it was not found. This checks whether the backlink is live, not whether a publisher has manually approved it. To show actual referral traffic per link, upload a GA4 export containing Page referrer plus Views and/or Sessions. A backlink URL by itself cannot reveal visitor counts.</div>
 </section>
 <section id="linkbuilding" class="page hidden">
 <div class="pagehead"><div><div class="eyebrow">FREE-FIRST BACKLINK PROSPECT DISCOVERY</div><div class="h1">Backlink Finder</div><div class="sub">Paste any website URL, choose the kind of backlinks you want to explore, and get relevant website links.</div></div><span class="pill green">No DataForSEO calls</span></div>
