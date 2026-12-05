@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request as F
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, HttpUrl
-from urllib.parse import quote, urlparse, urlencode
+from urllib.parse import quote, urlparse, urlencode, urljoin
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from html.parser import HTMLParser
@@ -15,26 +15,113 @@ DB=BASE/'seo_master.db'
 app=FastAPI(title='SEO Master Pro', version='1.0.0')
 
 class PageParser(HTMLParser):
+    """Extract observable SEO signals from the HTML returned by the origin server."""
     def __init__(self):
-        super().__init__(); self.title=False; self.in_title=False; self.title_text=''; self.meta={}; self.h={1:[],2:[],3:[]}; self.current=None; self.text=[]; self.images=0; self.alt_missing=0; self.links=0; self.canonical=''; self.robots=''
-    def handle_starttag(self,tag,attrs):
-        a=dict(attrs)
-        if tag=='title': self.in_title=True
-        if tag in ('h1','h2','h3'): self.current=int(tag[1])
-        if tag=='meta' and a.get('name','').lower() in ('description','robots'):
-            self.meta[a.get('name','').lower()]=a.get('content','')
-        if tag=='link' and a.get('rel','').lower()=='canonical': self.canonical=a.get('href','')
-        if tag=='img': self.images+=1; self.alt_missing += not bool(a.get('alt','').strip())
-        if tag=='a' and a.get('href'): self.links+=1
-    def handle_endtag(self,tag):
-        if tag=='title': self.in_title=False
-        if tag in ('h1','h2','h3'): self.current=None
-    def handle_data(self,data):
-        s=data.strip()
-        if not s:return
-        self.text.append(s)
-        if self.in_title:self.title_text+=s+' '
-        if self.current:self.h[self.current].append(s)
+        super().__init__()
+        self.in_title = False
+        self.title_parts = []
+        self.title_count = 0
+        self.meta = {}
+        self.meta_counts = {}
+        self.headings = {1: [], 2: [], 3: []}
+        self.current_heading = None
+        self.current_heading_parts = []
+        self.text = []
+        self.images = 0
+        self.images_missing_alt = 0
+        self.images_empty_alt = 0
+        self.link_hrefs = []
+        self.canonical_hrefs = []
+        self.hreflang = []
+        self.html_attrs = {}
+        self.jsonld_blocks = []
+        self._jsonld_open = False
+        self._jsonld_buffer = []
+        self._skip_stack = []
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        a = {str(k).lower(): (v if v is not None else '') for k, v in attrs}
+
+        if tag == 'html':
+            self.html_attrs = a
+        if tag == 'title':
+            self.in_title = True
+            self.title_count += 1
+        if tag in ('h1', 'h2', 'h3'):
+            self.current_heading = int(tag[1])
+            self.current_heading_parts = []
+
+        if tag == 'meta':
+            name = str(a.get('name') or '').strip().lower()
+            if name in ('description', 'robots', 'googlebot', 'viewport'):
+                self.meta[name] = str(a.get('content') or '').strip()
+                self.meta_counts[name] = self.meta_counts.get(name, 0) + 1
+
+        if tag == 'link':
+            rels = set(str(a.get('rel') or '').lower().split())
+            if 'canonical' in rels and a.get('href'):
+                self.canonical_hrefs.append(str(a['href']).strip())
+            if 'alternate' in rels and a.get('hreflang') and a.get('href'):
+                self.hreflang.append({
+                    'language': str(a.get('hreflang')).strip(),
+                    'href': str(a.get('href')).strip()
+                })
+
+        if tag == 'img':
+            self.images += 1
+            if 'alt' not in a:
+                self.images_missing_alt += 1
+            elif not str(a.get('alt') or '').strip():
+                # Empty alt is valid for intentionally decorative images.
+                self.images_empty_alt += 1
+
+        if tag == 'a' and a.get('href'):
+            self.link_hrefs.append(str(a['href']).strip())
+
+        if tag == 'script':
+            script_type = str(a.get('type') or '').split(';')[0].strip().lower()
+            if script_type == 'application/ld+json':
+                self._jsonld_open = True
+                self._jsonld_buffer = []
+            self._skip_stack.append(tag)
+        elif tag in ('style', 'noscript', 'template', 'svg'):
+            self._skip_stack.append(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag == 'title':
+            self.in_title = False
+        if tag in ('h1', 'h2', 'h3') and self.current_heading == int(tag[1]):
+            text = ' '.join(' '.join(self.current_heading_parts).split()).strip()
+            if text:
+                self.headings[self.current_heading].append(text)
+            self.current_heading = None
+            self.current_heading_parts = []
+        if tag == 'script' and self._jsonld_open:
+            self.jsonld_blocks.append(''.join(self._jsonld_buffer).strip())
+            self._jsonld_buffer = []
+            self._jsonld_open = False
+        if tag in ('script', 'style', 'noscript', 'template', 'svg'):
+            if self._skip_stack:
+                if self._skip_stack[-1] == tag:
+                    self._skip_stack.pop()
+                elif tag in self._skip_stack:
+                    self._skip_stack.remove(tag)
+
+    def handle_data(self, data):
+        if self._jsonld_open:
+            self._jsonld_buffer.append(data)
+        if self._skip_stack:
+            return
+        value = data.strip()
+        if not value:
+            return
+        self.text.append(value)
+        if self.in_title:
+            self.title_parts.append(value)
+        if self.current_heading:
+            self.current_heading_parts.append(value)
 
 def db():
     c=sqlite3.connect(DB)
@@ -120,21 +207,333 @@ class SafeRedirectHandler(__import__('urllib.request').request.HTTPRedirectHandl
 
 SAFE_OPENER = __import__('urllib.request').request.build_opener(SafeRedirectHandler)
 
+def _safe_read_url(url, max_bytes=500000, accept='*/*'):
+    """Read a public auxiliary resource without following unsafe redirects."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return {'status': None, 'body': '', 'url': url, 'error': 'Invalid resource URL'}
+    try:
+        validate_public_host(parsed.hostname)
+        req = Request(url, headers={
+            'User-Agent': 'SEOMasterProBot/1.1 (+technical SEO audit)',
+            'Accept': accept
+        })
+        try:
+            response = SAFE_OPENER.open(req, timeout=8)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            status = getattr(response, 'status', None) or response.getcode()
+            raw = response.read(max_bytes)
+            content_type = response.headers.get('Content-Type', '')
+            final_url = response.geturl()
+        return {
+            'status': status,
+            'body': raw.decode('utf-8', 'replace'),
+            'content_type': content_type,
+            'url': final_url,
+            'error': None
+        }
+    except Exception as exc:
+        return {'status': None, 'body': '', 'url': url, 'error': str(exc)[:200]}
+
+
+def _jsonld_summary(blocks):
+    valid = 0
+    invalid = 0
+    types = []
+
+    def collect_types(value):
+        if isinstance(value, dict):
+            kind = value.get('@type')
+            if isinstance(kind, str):
+                types.append(kind)
+            elif isinstance(kind, list):
+                types.extend(str(x) for x in kind if isinstance(x, (str, int, float)))
+            for child in value.values():
+                if isinstance(child, (dict, list)):
+                    collect_types(child)
+        elif isinstance(value, list):
+            for child in value:
+                if isinstance(child, (dict, list)):
+                    collect_types(child)
+
+    for block in blocks:
+        if not block:
+            continue
+        try:
+            data = json.loads(block)
+            valid += 1
+            collect_types(data)
+        except (json.JSONDecodeError, TypeError):
+            invalid += 1
+    return valid, invalid, sorted(set(types))[:30]
+
+
+def _robots_sitemap_info(final_url):
+    parsed = urlparse(final_url)
+    origin = f'{parsed.scheme}://{parsed.netloc}/'
+    robots_url = urljoin(origin, 'robots.txt')
+    robots = _safe_read_url(robots_url, max_bytes=500000, accept='text/plain,*/*')
+    sitemap_urls = []
+    if robots.get('status') == 200:
+        for line in robots.get('body', '').splitlines():
+            if line.strip().lower().startswith('sitemap:'):
+                candidate = line.split(':', 1)[1].strip()
+                if candidate:
+                    sitemap_urls.append(urljoin(origin, candidate))
+    if not sitemap_urls:
+        sitemap_urls = [urljoin(origin, 'sitemap.xml')]
+
+    sitemap_results = []
+    seen = set()
+    for sitemap_url in sitemap_urls[:3]:
+        if sitemap_url in seen:
+            continue
+        seen.add(sitemap_url)
+        item = _safe_read_url(
+            sitemap_url, max_bytes=1000000,
+            accept='application/xml,text/xml,application/gzip,*/*'
+        )
+        if item.get('status') != 200:
+            sitemap_results.append({
+                'url': sitemap_url,
+                'status': item.get('status'),
+                'entries': None,
+                'kind': 'Unavailable',
+                'note': item.get('error') or 'Sitemap not returned with HTTP 200.'
+            })
+            continue
+        body = item.get('body', '')
+        if body.startswith('\x1f\x8b') or sitemap_url.lower().endswith('.gz'):
+            sitemap_results.append({
+                'url': item.get('url') or sitemap_url,
+                'status': 200,
+                'entries': None,
+                'kind': 'Compressed sitemap',
+                'note': 'The sitemap is gzip-compressed; this basic audit confirms the response but does not count its entries.'
+            })
+            continue
+        locs = re.findall(r'<loc\b[^>]*>\s*(.*?)\s*</loc>', body, flags=re.I | re.S)
+        kind = 'Sitemap index' if re.search(r'<sitemapindex\b', body, flags=re.I) else 'URL sitemap'
+        sitemap_results.append({
+            'url': item.get('url') or sitemap_url,
+            'status': 200,
+            'entries': len(locs),
+            'kind': kind,
+            'note': 'Entry count is a simple XML <loc> count; nested sitemap files are not expanded.'
+        })
+    return robots, sitemap_results
+
+
 def fetch(url):
-    if not url.startswith(('http://','https://')): url='https://'+url
-    p=urlparse(url)
-    if p.scheme not in ('http','https') or not p.hostname: raise ValueError('Enter a valid public website URL.')
-    validate_public_host(p.hostname)
-    req=Request(url,headers={'User-Agent':'SEOMasterProBot/1.0 (+on-page SEO audit)','Accept':'text/html,application/xhtml+xml'})
-    with SAFE_OPENER.open(req,timeout=15) as r:
-        raw=r.read(2_000_000); final=r.geturl(); status=r.status; ctype=r.headers.get('Content-Type','')
-    if 'html' not in ctype.lower(): raise ValueError('The URL did not return an HTML page.')
-    parser=PageParser(); parser.feed(raw.decode('utf-8','replace'))
-    words=re.findall(r"[\w'-]+",' '.join(parser.text))
-    title=parser.title_text.strip(); desc=parser.meta.get('description','').strip(); h1=parser.h[1]
-    checks=[('Page title',bool(title),'Add a descriptive title tag.'),('Meta description',bool(desc),'Write a unique meta description.'),('Exactly one H1',len(h1)==1,'Use one clear primary H1 heading.'),('HTTPS',final.startswith('https://'),'Use HTTPS for the page.'),('Images have alt text',parser.alt_missing==0,'Add descriptive alt text to images.'),('Readable content',len(words)>=300,'Consider adding useful, comprehensive page content.')]
-    score=round(sum(ok for _,ok,_ in checks)/len(checks)*100)
-    return {'url':final,'status':status,'title':title,'title_length':len(title),'description':desc,'description_length':len(desc),'h1':h1,'h2':parser.h[2][:30],'h3':parser.h[3][:30],'word_count':len(words),'images':parser.images,'images_missing_alt':parser.alt_missing,'links':parser.links,'canonical':parser.canonical,'score':score,'checks':[{'name':n,'passed':ok,'advice':advice} for n,ok,advice in checks]}
+    url = (url or '').strip()
+    if not url:
+        raise ValueError('Enter a website URL.')
+    if not re.match(r'^https?://', url, flags=re.I):
+        url = 'https://' + url
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError('Enter a valid public website URL.')
+    validate_public_host(parsed.hostname)
+
+    req = Request(url, headers={
+        'User-Agent': 'SEOMasterProBot/1.1 (+technical SEO audit)',
+        'Accept': 'text/html,application/xhtml+xml'
+    })
+    try:
+        response = SAFE_OPENER.open(req, timeout=15)
+    except HTTPError as exc:
+        response = exc
+    with response:
+        raw = response.read(2000000)
+        final = response.geturl()
+        status = getattr(response, 'status', None) or response.getcode()
+        headers = response.headers
+        ctype = headers.get('Content-Type', '')
+        x_robots = headers.get('X-Robots-Tag', '') or ''
+
+    if 'html' not in ctype.lower():
+        raise ValueError(f'The URL returned HTTP {status} with Content-Type "{ctype or "unknown"}", not an HTML document.')
+
+    parser = PageParser()
+    parser.feed(raw.decode('utf-8', 'replace'))
+    parser.close()
+
+    title = ' '.join(parser.title_parts).strip()
+    desc = parser.meta.get('description', '').strip()
+    h1 = parser.headings[1]
+    h2 = parser.headings[2]
+    h3 = parser.headings[3]
+    visible_text = ' '.join(parser.text)
+    words = re.findall(r"[\w'-]+", visible_text)
+    response_headers_robots = str(x_robots)
+    robots_directives = ' '.join([
+        parser.meta.get('robots', ''),
+        parser.meta.get('googlebot', ''),
+        response_headers_robots
+    ]).lower()
+    noindex = bool(re.search(r'(^|[,;\s])noindex([,;\s]|$)', robots_directives))
+    nofollow = bool(re.search(r'(^|[,;\s])nofollow([,;\s]|$)', robots_directives))
+
+    canonical_values = parser.canonical_hrefs
+    canonical = urljoin(final, canonical_values[0]) if canonical_values else ''
+    canonical_valid = True
+    if canonical:
+        canonical_parsed = urlparse(canonical)
+        canonical_valid = canonical_parsed.scheme in ('http', 'https') and bool(canonical_parsed.hostname)
+
+    final_host = (urlparse(final).hostname or '').lower()
+    internal_links = 0
+    external_links = 0
+    for href in parser.link_hrefs:
+        target = urlparse(urljoin(final, href))
+        if target.scheme in ('http', 'https') and target.hostname:
+            if target.hostname.lower() == final_host:
+                internal_links += 1
+            else:
+                external_links += 1
+
+    viewport = parser.meta.get('viewport', '')
+    viewport_mobile = bool(re.search(r'width\s*=\s*device-width', viewport, flags=re.I))
+    lang = str(parser.html_attrs.get('lang') or '').strip()
+    title_length = len(title)
+    desc_length = len(desc)
+
+    checks = []
+    def add_check(name, passed, weight, evidence, advice, category):
+        passed = bool(passed)
+        checks.append({
+            'name': name,
+            'status': 'pass' if passed else 'warning',
+            'passed': passed,
+            'points': weight if passed else 0,
+            'max_points': weight,
+            'evidence': str(evidence),
+            'advice': advice if not passed else '',
+            'category': category
+        })
+
+    # Internal weights form a technical checklist only; these are not Google
+    # ranking factors, ranking probabilities, or indexation guarantees.
+    add_check('HTTP response', 200 <= int(status) < 300, 15,
+        f'HTTP {status}', 'Make sure the page returns a successful 2xx response to visitors and crawlers.', 'Crawlability')
+    add_check('Indexing directive', not noindex, 20,
+        ('No noindex directive found in returned HTML or X-Robots-Tag.' if not noindex else 'A noindex directive was found in robots meta or X-Robots-Tag.'),
+        'Remove noindex only if this page is intended to appear in search results. Also check robots.txt and Search Console.', 'Indexability')
+    add_check('HTML title element', bool(title), 15,
+        (f'Title element found ({title_length} characters): {title}' if title else 'No non-empty title element was found.'),
+        'Add a unique, concise title that accurately describes the page. Google may use other page signals when generating a title link.', 'Search appearance')
+    add_check('Primary H1 heading', len(h1) >= 1, 10,
+        (f'{len(h1)} H1 heading(s) found: ' + ' | '.join(h1[:3])) if h1 else 'No H1 heading text was found in returned HTML.',
+        'Add a clear, visible main heading that describes the page. Multiple H1 elements are reported separately; they are not automatically treated as an SEO error.', 'Content structure')
+    add_check('HTTPS', urlparse(final).scheme.lower() == 'https', 10,
+        f'Final URL: {final}', 'Use HTTPS for the public version of the page and redirect HTTP to HTTPS where appropriate.', 'Security')
+    add_check('Mobile viewport', viewport_mobile, 10,
+        (f'Viewport meta: {viewport}' if viewport else 'No viewport meta tag was found.'),
+        'Add a viewport meta tag such as width=device-width, initial-scale=1 so the page can size correctly on mobile devices.', 'Mobile')
+    add_check('HTML language', bool(lang), 5,
+        (f'<html lang="{lang}">' if lang else 'The root html element has no lang attribute.'),
+        'Set the correct language code on the root html element, for example lang="en" or lang="te".', 'Accessibility')
+    add_check('Image alt attributes', parser.images_missing_alt == 0, 10,
+        f'{parser.images} image(s) found; {parser.images_missing_alt} without an alt attribute; {parser.images_empty_alt} with an empty alt attribute.',
+        'Add descriptive alt text to informative images. Keep alt="" for decorative images; an empty alt is not automatically an error.', 'Accessibility')
+    add_check('Meta description', bool(desc), 5,
+        (f'Meta description found ({desc_length} characters): {desc}' if desc else 'No meta description was found.'),
+        'Consider adding a unique, accurate summary. Google may use page text instead; a meta description does not guarantee the search-result snippet.', 'Search appearance')
+    score = sum(x['points'] for x in checks)
+
+    observations = []
+    if len(h1) > 1:
+        observations.append({'name': 'Multiple H1 headings', 'status': 'info',
+            'evidence': f'{len(h1)} H1 headings found: ' + ' | '.join(h1[:10]),
+            'advice': 'Review the heading hierarchy for clarity. Multiple H1 elements are not automatically a Google penalty.'})
+    if parser.title_count > 1:
+        observations.append({'name': 'Multiple title elements', 'status': 'warning',
+            'evidence': f'{parser.title_count} title elements were found.',
+            'advice': 'Keep one clear title element in the document head.'})
+    if canonical:
+        observations.append({'name': 'Canonical URL', 'status': 'pass' if canonical_valid else 'warning',
+            'evidence': canonical,
+            'advice': '' if canonical_valid else 'The canonical URL could not be parsed as an absolute HTTP or HTTPS URL.'})
+        if len(canonical_values) > 1:
+            observations.append({'name': 'Multiple canonical declarations', 'status': 'warning',
+                'evidence': f'{len(canonical_values)} canonical link elements were found.',
+                'advice': 'Keep one canonical declaration unless you have a deliberate, tested reason otherwise.'})
+    else:
+        observations.append({'name': 'Canonical URL', 'status': 'info',
+            'evidence': 'No canonical link element found.',
+            'advice': 'A canonical tag is useful when duplicate or very similar URLs exist; it is not mandatory on every page.'})
+    if title_length > 70:
+        observations.append({'name': 'Long title text', 'status': 'info',
+            'evidence': f'{title_length} characters.',
+            'advice': 'Review whether the title is concise and specific. Google does not enforce a fixed character limit.'})
+    if parser.meta_counts.get('description', 0) > 1:
+        observations.append({'name': 'Multiple meta descriptions', 'status': 'warning',
+            'evidence': f'{parser.meta_counts["description"]} description tags found.',
+            'advice': 'Keep one accurate meta description for this page.'})
+    observations.append({'name': 'Visible text length', 'status': 'info',
+        'evidence': f'{len(words)} words were extracted from returned HTML.',
+        'advice': 'There is no Google-recommended minimum word count. Review whether the content fully serves the visitor’s purpose.'})
+    observations.append({'name': 'Heading outline', 'status': 'info',
+        'evidence': f'H1: {len(h1)} · H2: {len(h2)} · H3: {len(h3)}',
+        'advice': 'Use headings to organize the page for readers. The number of headings is not itself a ranking score.'})
+    observations.append({'name': 'Links', 'status': 'info',
+        'evidence': f'{len(parser.link_hrefs)} links with href attributes; {internal_links} internal and {external_links} external HTTP(S) links.',
+        'advice': 'Check important internal links manually. This audit does not crawl every destination or evaluate anchor-text quality.'})
+
+    valid_jsonld, invalid_jsonld, schema_types = _jsonld_summary(parser.jsonld_blocks)
+    observations.append({
+        'name': 'JSON-LD structured data syntax',
+        'status': 'info' if not parser.jsonld_blocks else ('pass' if invalid_jsonld == 0 else 'warning'),
+        'evidence': (f'{valid_jsonld} valid JSON-LD block(s), {invalid_jsonld} invalid block(s). Types: {", ".join(schema_types) if schema_types else "none detected"}.' if parser.jsonld_blocks else 'No application/ld+json block found in returned HTML.'),
+        'advice': 'This checks JSON syntax only, not full Schema.org correctness or rich-result eligibility. Structured data is optional; validate supported markup with Google’s Rich Results Test.'
+    })
+
+    robots_result, sitemap_results = _robots_sitemap_info(final)
+    observations.append({
+        'name': 'robots.txt',
+        'status': 'info',
+        'evidence': (f'Found at {robots_result.get("url")}.' if robots_result.get('status') == 200 else
+            f'HTTP {robots_result.get("status") or "unavailable"}; this audit could not confirm a robots.txt response.'),
+        'advice': 'Review robots.txt rules in Search Console if important pages are not being crawled. This basic check does not fully simulate Googlebot rule matching.'
+    })
+    for item in sitemap_results:
+        observations.append({
+            'name': 'XML sitemap',
+            'status': 'info',
+            'evidence': f'{item.get("kind")}: {item.get("url")} · HTTP {item.get("status")}' +
+                (f' · {item.get("entries")} <loc> entries' if item.get('entries') is not None else ''),
+            'advice': item.get('note') or 'A sitemap can help search engines discover canonical URLs; it does not guarantee indexing.'
+        })
+
+    return {
+        'url': final, 'status': status, 'content_type': ctype,
+        'score': score, 'score_label': 'Technical checklist score',
+        'score_note': 'A weighted checklist of observable HTML and response signals. It is not a Google score, ranking factor, indexing guarantee, or ranking prediction.',
+        'checks': checks, 'observations': observations,
+        'title': title, 'title_length': title_length, 'title_count': parser.title_count,
+        'description': desc, 'description_length': desc_length,
+        'h1': h1, 'h2': h2[:50], 'h3': h3[:50],
+        'word_count': len(words),
+        'images': parser.images, 'images_missing_alt': parser.images_missing_alt,
+        'images_empty_alt': parser.images_empty_alt,
+        'links': len(parser.link_hrefs), 'internal_links': internal_links, 'external_links': external_links,
+        'canonical': canonical, 'robots_meta': parser.meta.get('robots', ''),
+        'googlebot_meta': parser.meta.get('googlebot', ''), 'x_robots_tag': response_headers_robots,
+        'noindex': noindex, 'nofollow': nofollow, 'viewport': viewport, 'language': lang,
+        'hreflang_count': len(parser.hreflang),
+        'jsonld_valid_blocks': valid_jsonld, 'jsonld_invalid_blocks': invalid_jsonld,
+        'schema_types': schema_types, 'robots_txt_status': robots_result.get('status'),
+        'sitemaps': sitemap_results,
+        'audit_scope': 'The audit reads the HTML returned by the server. It does not execute JavaScript, crawl the whole site, test Core Web Vitals, verify Google indexing, or judge the factual usefulness of the content.',
+        'limitations': [
+            'JavaScript-rendered content may not appear in the HTML snapshot read by this audit.',
+            'The checklist score is an internal diagnostic, not a Google ranking score.',
+            'Use Search Console URL Inspection for Google’s live crawl/indexing view and PageSpeed Insights for performance/Core Web Vitals.'
+        ]
+    }
+
 
 @app.get('/',response_class=HTMLResponse)
 def home(): return (BASE/'index.html').read_text(encoding='utf-8')
