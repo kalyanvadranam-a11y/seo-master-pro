@@ -1591,7 +1591,7 @@ def public_backlink_lookup(url: str, limit: int = 100):
     }
     _OPENSCORE_CACHE[domain] = {'cached_at': now, 'data': result}
     return result
-def _validate_public_backlink_target(value: str) -> str
+def _validate_public_backlink_target(value: str) -> str:
     raw = (value or '').strip()
     if not raw:
         raise ValueError('Enter a website domain or URL.')
