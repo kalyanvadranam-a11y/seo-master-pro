@@ -1229,10 +1229,14 @@ class BacklinkLivePageParser(HTMLParser):
         if self.current_link is not None: self.current_link['text'].append(value)
         self.text_parts.append(value)
 
-def _verify_backlink_source(item, target_domain):
+def _verify_backlink_source(item, fallback_target_domain=''):
     source_url = clean_http_url(str(item.get('source_url') or ''))
+    target_url = clean_http_url(str(item.get('target_url') or ''))
+    target_value = target_url or (('https://' + fallback_target_domain) if fallback_target_domain else '')
+    target_domain = host_of(target_value) if target_value else ''
     if not source_url:
         return {'placement_status':'Invalid source URL','source_http_status':None,
+                'backlink_approval':'UNKNOWN — invalid source URL',
                 'risk_level':'Insufficient data','risk_reason':'No valid source page URL was supplied.'}
     fetched = _safe_read_url(source_url, max_bytes=450000,
                              accept='text/html,application/xhtml+xml,*/*', timeout=4)
@@ -1240,7 +1244,8 @@ def _verify_backlink_source(item, target_domain):
     base = {'source_http_status':status,'checked_url':fetched.get('url') or source_url,
             'page_title':'','detected_anchor':'','detected_link_rel':'',
             'outbound_link_count':0,'page_noindex':None,'placement_status':'Could not verify',
-            'live_target_url':''}
+            'backlink_approval':'UNKNOWN — could not verify','live_target_url':'',
+            'target_url':target_url or target_value}
     if status is None:
         base.update({'verification_note':str(fetched.get('error') or 'Source page did not respond')[:180],
                      'risk_level':'Insufficient data',
@@ -1248,12 +1253,14 @@ def _verify_backlink_source(item, target_domain):
         return base
     if status < 200 or status >= 300:
         base.update({'placement_status':'Source page unavailable',
+                     'backlink_approval':'UNKNOWN — source page unavailable',
                      'verification_note':'Source page returned HTTP '+str(status),
                      'risk_level':'Review',
                      'risk_reason':'The referring page did not return a successful HTTP response. Check whether the backlink was removed or the page moved.'})
         return base
     if 'html' not in content_type:
         base.update({'placement_status':'Not an HTML page',
+                     'backlink_approval':'UNKNOWN — not an HTML page',
                      'verification_note':'Content-Type: '+(content_type or 'not provided'),
                      'risk_level':'Review',
                      'risk_reason':'The source URL does not currently return an HTML page.'})
@@ -1270,22 +1277,32 @@ def _verify_backlink_source(item, target_domain):
     robots = (parser.meta_robots+' '+str(fetched.get('x_robots_tag') or '')).lower()
     noindex = bool(re.search(r'\b(noindex|none)\b', robots))
     matching = []
-    for link in parser.links:
-        absolute = urljoin(fetched.get('url') or source_url, link.get('href') or '')
-        host = host_of(absolute)
-        if host == target_domain or host.endswith('.'+target_domain):
-            matching.append({'url':absolute,'anchor':link.get('text') or '', 'rel':link.get('rel') or ''})
+    if target_domain:
+        for link in parser.links:
+            absolute = urljoin(fetched.get('url') or source_url, link.get('href') or '')
+            host = host_of(absolute)
+            if host == target_domain or host.endswith('.'+target_domain):
+                matching.append({'url':absolute,'anchor':link.get('text') or '', 'rel':link.get('rel') or ''})
     base.update({'page_title':title,'outbound_link_count':len(parser.links),'page_noindex':noindex})
-    if matching:
+    if not target_domain:
+        base.update({
+            'placement_status':'Target URL missing',
+            'backlink_approval':'UNKNOWN — add a target URL in the file',
+            'verification_note':'Source page was opened, but neither this row nor the optional target field supplied the website that the backlink should point to.'
+        })
+    elif matching:
         chosen = next((x for x in matching if x['anchor']), matching[0])
         rels = set(chosen['rel'].split())
         rel = 'nofollow' if 'nofollow' in rels else ('sponsored' if 'sponsored' in rels else ('ugc' if 'ugc' in rels else 'dofollow (observed)'))
-        base.update({'placement_status':'Backlink found live','live_target_url':chosen['url'],
+        base.update({'placement_status':'Backlink found live',
+                     'backlink_approval':'YES — link found live',
+                     'live_target_url':chosen['url'],
                      'detected_anchor':chosen['anchor'],'detected_link_rel':rel,
-                     'verification_note':str(len(matching))+' link(s) to the target domain found in returned HTML'})
+                     'verification_note':str(len(matching))+' link(s) to '+target_domain+' found in returned HTML'})
     else:
         base.update({'placement_status':'Target link not found',
-                     'verification_note':'No target-domain link found in returned HTML. JavaScript-rendered links may not be visible to this check.'})
+                     'backlink_approval':'NO — target link not found',
+                     'verification_note':'No link to '+target_domain+' was found in returned HTML. JavaScript-rendered links may not be visible to this check.'})
     risk_score = item.get('spam_score')
     reasons = []
     if risk_score is not None:
@@ -1306,8 +1323,14 @@ def _verify_backlink_source(item, target_domain):
             reasons.append('Commercially aggressive anchor text')
         risk_score = min(100,risk_score)
     if noindex: reasons.append('Source page has a noindex directive; this affects SEO value but is not proof of spam')
-    if not matching: reasons.append('The target backlink was not found in the returned source-page HTML')
-    level = 'High risk' if risk_score >= 60 else ('Review' if risk_score >= 25 or not matching or noindex else 'No clear red flag')
+    if target_domain and not matching: reasons.append('The target backlink was not found in the returned source-page HTML')
+    if not target_domain: reasons.append('No target URL was supplied, so backlink placement cannot be confirmed')
+    if risk_score >= 60:
+        level = 'High risk'
+    elif risk_score >= 25 or noindex or (target_domain and not matching) or not target_domain:
+        level = 'Review'
+    else:
+        level = 'No clear red flag'
     reason = '; '.join(reasons) if reasons else 'Live source page returned the target link and no strong spam signal was detected. This is not a guarantee of link quality.'
     base.update({'risk_level':level,'risk_score':risk_score,'risk_reason':reason})
     if not item.get('anchor_text') and base.get('detected_anchor'):
@@ -1318,28 +1341,31 @@ def _verify_backlink_source(item, target_domain):
 
 @app.post('/api/backlinks/verify-upload')
 def verify_uploaded_backlinks(data: dict):
-    try:
-        target_domain = normalize_site_domain(data.get('target_site') or '')
-    except ValueError as exc:
-        raise HTTPException(400,'Enter the target website URL before checking source pages: '+str(exc))
+    fallback_target_domain = ''
+    if str(data.get('target_site') or '').strip():
+        try:
+            fallback_target_domain = normalize_site_domain(data.get('target_site') or '')
+        except ValueError as exc:
+            raise HTTPException(400,'Optional target website: '+str(exc))
     rows = data.get('rows')
     if not isinstance(rows,list) or not rows: raise HTTPException(400,'No backlink rows were provided.')
     if len(rows)>60: raise HTTPException(400,'Verify a maximum of 60 source pages per batch.')
     checked=[]
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
-        futures=[pool.submit(_verify_backlink_source,row if isinstance(row,dict) else {},target_domain) for row in rows]
+        futures=[pool.submit(_verify_backlink_source,row if isinstance(row,dict) else {},fallback_target_domain) for row in rows]
         for index,future in enumerate(futures):
             try: checked.append({'index':index,**future.result(timeout=35)})
             except Exception as exc:
-                checked.append({'index':index,'placement_status':'Could not verify','source_http_status':None,
+                checked.append({'index':index,'placement_status':'Could not verify',
+                                'backlink_approval':'UNKNOWN — could not verify','source_http_status':None,
                                 'verification_note':str(exc)[:180],'risk_level':'Insufficient data',
                                 'risk_score':None,'risk_reason':'The source page could not be checked.'})
-    return {'ok':True,'target_site':target_domain,'checked_count':len(checked),
+    return {'ok':True,'target_site':fallback_target_domain or None,'checked_count':len(checked),
             'live_count':sum(x.get('placement_status')=='Backlink found live' for x in checked),
             'missing_count':sum(x.get('placement_status')=='Target link not found' for x in checked),
+            'target_missing_count':sum(x.get('placement_status')=='Target URL missing' for x in checked),
             'unavailable_count':sum(x.get('placement_status') in ('Source page unavailable','Could not verify','Not an HTML page') for x in checked),
             'rows':checked}
-
 
 @app.post('/api/backlinks/analyze-upload')
 async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(...)):
@@ -1384,8 +1410,9 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         raise HTTPException(400, 'Could not identify a linking-page URL column. Include a column such as “Source URL”, “Linking page” or “Referring page URL”.')
 
     target_col = header_lookup(headers, [
-        'Target URL', 'Target page', 'Destination URL', 'Linked page', 'Target URL if different',
-        'To URL', 'Destination page'
+        'Target URL', 'Target page', 'Target page URL', 'Destination URL', 'Destination page URL',
+        'Linked page', 'Linked URL', 'Target URL if different', 'To URL', 'To page',
+        'Destination page', 'Link destination', 'Link target', 'URL target'
     ])
     anchor_col = header_lookup(headers, ['Anchor text', 'Anchor', 'Linking text', 'Link text'])
     spam_col = header_lookup(headers, [
