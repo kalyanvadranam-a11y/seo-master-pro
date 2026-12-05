@@ -12,7 +12,7 @@ from pathlib import Path
 
 BASE=Path(__file__).parent
 DB=BASE/'seo_master.db'
-app=FastAPI(title='SEO Master Pro', version='1.0.0')
+app=FastAPI(title='SEO Master Pro', version='1.0.0', docs_url='/docs', redoc_url='/redoc', openapi_url='/openapi.json')
 
 class PageParser(HTMLParser):
     """Extract observable SEO signals from the HTML returned by the origin server."""
@@ -566,7 +566,7 @@ def fetch(url):
     }
 
 
-@app.get('/',response_class=HTMLResponse)
+@app.api_route('/', methods=['GET','HEAD'], response_class=HTMLResponse)
 def home(): return (BASE/'index.html').read_text(encoding='utf-8')
 _TRAFFIC_TEST_CALLS = []
 _TRAFFIC_TEST_MAX_PER_MINUTE = 20
@@ -639,8 +639,13 @@ def traffic_test_check(url: str, request: FastAPIRequest):
     }
 
 
-@app.get('/api/health')
-def health(): return {'ok':True,'product':'SEO Master Pro','version':'1.0.0'}
+@app.api_route('/api/health', methods=['GET','HEAD'])
+def health():
+    return {'ok': True, 'product': 'SEO Master Pro', 'version': '1.0.0', 'render_commit': os.environ.get('RENDER_GIT_COMMIT', 'unknown')}
+
+@app.api_route('/healthz', methods=['GET','HEAD'])
+def healthz():
+    return health()
 
 def _wordpress_publisher_config():
     site = (os.environ.get('WP_PUBLISH_SITE_URL') or '').strip()
