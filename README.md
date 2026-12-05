@@ -13,6 +13,7 @@ The app does not send paid DataForSEO requests. DataForSEO credentials are not r
 
 ### Backlink prospect discovery
 - Uses public DuckDuckGo HTML/Lite search without an API key.
+- Search allowance: up to 20 prospect searches per connection per rolling hour and 300 per service per UTC day to protect free public search providers.
 - If DuckDuckGo is unavailable or challenged, the app tries a public Bing RSS search feed.
 - An optional SerpApi Google Search key can be configured on the server as `SERPAPI_API_KEY`. SerpApi advertises a limited free tier; usage and any billing depend on the account plan attached to the key.
 - Results are possible websites to review, not confirmed backlinks or placements.
