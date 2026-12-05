@@ -7,6 +7,10 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from html.parser import HTMLParser
 import json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
+from collections import Counter
+from openpyxl import load_workbook
+from pypdf import PdfReader
+from docx import Document as DocxDocument
 import xml.etree.ElementTree as ET
 from datetime import datetime, date, timezone
 from pathlib import Path
@@ -1060,6 +1064,340 @@ def header_lookup(headers, aliases):
         if key in norm:
             return norm[key]
     return None
+
+
+def _backlink_decode_text(raw):
+    for encoding in ('utf-8-sig', 'utf-8', 'cp1252', 'latin-1'):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError('Could not decode this file as text.')
+
+def _backlink_urls_from_text(text):
+    found = re.findall(r'https?://[^\s<>"\'])\]},;]+|www\.[^\s<>"\'])\]},;]+', text or '', flags=re.I)
+    cleaned = []
+    seen = set()
+    for value in found:
+        value = value.strip().rstrip('.,;:')
+        url = clean_http_url(value)
+        if url and url not in seen:
+            seen.add(url)
+            cleaned.append(url)
+    return [{'Source URL': url} for url in cleaned], ['Source URL']
+
+def _read_backlink_rows(filename, raw):
+    ext = Path(filename or '').suffix.lower()
+    rows = []
+    headers = []
+    if ext in ('.csv', '.tsv', '.txt'):
+        content = _backlink_decode_text(raw)
+        if ext == '.txt':
+            rows, headers = _backlink_urls_from_text(content)
+            return rows, headers, 'Text URL extraction' if rows else 'Text file'
+        try:
+            dialect = csv.Sniffer().sniff(content[:8192], delimiters=',;\t|')
+        except Exception:
+            dialect = csv.excel_tab if ext == '.tsv' else csv.excel
+        reader = csv.DictReader(io.StringIO(content), dialect=dialect)
+        headers = [str(h).strip() for h in (reader.fieldnames or []) if h is not None]
+        if headers:
+            for row in reader:
+                rows.append({str(k).strip(): str(v or '').strip() for k, v in row.items() if k is not None})
+            return rows, headers, 'Delimited text'
+        rows, headers = _backlink_urls_from_text(content)
+        return rows, headers, 'Text URL extraction' if rows else 'Delimited text'
+
+    if ext == '.xlsx':
+        workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        try:
+            sheet = workbook.active
+            grid = sheet.iter_rows(values_only=True)
+            header_row = None
+            for values in grid:
+                if values and any(value is not None and str(value).strip() for value in values):
+                    header_row = list(values)
+                    break
+            if header_row is None:
+                return [], [], 'Excel workbook'
+            headers = [
+                str(value).strip() if value is not None and str(value).strip() else f'Column {index + 1}'
+                for index, value in enumerate(header_row)
+            ]
+            for values in grid:
+                values = list(values)
+                if not any(value is not None and str(value).strip() for value in values):
+                    continue
+                rows.append({
+                    headers[index]: ('' if index >= len(values) or values[index] is None else str(values[index]).strip())
+                    for index in range(len(headers))
+                })
+                if len(rows) > 100000:
+                    raise HTTPException(413, 'The workbook contains more than 100,000 rows. Upload a smaller report.')
+        finally:
+            workbook.close()
+        return rows, headers, 'Excel workbook'
+
+    if ext == '.docx':
+        document = DocxDocument(io.BytesIO(raw))
+        for table in document.tables:
+            table_rows = [[cell.text.strip() for cell in row.cells] for row in table.rows]
+            if len(table_rows) >= 2:
+                candidate_headers = [
+                    value if value else f'Column {index + 1}'
+                    for index, value in enumerate(table_rows[0])
+                ]
+                if not headers:
+                    headers = candidate_headers
+                for values in table_rows[1:]:
+                    rows.append({
+                        headers[index]: values[index] if index < len(values) else ''
+                        for index in range(len(headers))
+                    })
+        if rows:
+            return rows, headers, 'Word document table'
+        text = '\n'.join(paragraph.text for paragraph in document.paragraphs)
+        rows, headers = _backlink_urls_from_text(text)
+        return rows, headers, 'Word document URL extraction'
+
+    if ext == '.pdf':
+        reader = PdfReader(io.BytesIO(raw))
+        text = '\n'.join(page.extract_text() or '' for page in reader.pages)
+        rows, headers = _backlink_urls_from_text(text)
+        return rows, headers, 'PDF URL extraction'
+
+    raise HTTPException(400, 'Supported files: CSV, TSV, TXT, XLSX, DOCX and PDF.')
+
+def _backlink_metric_number(value):
+    text = str(value or '').strip().lower().replace(',', '').replace(' ', '')
+    if not text or text in {'-', '—', 'n/a', 'na', 'not available', 'none'}:
+        return None
+    match = re.search(r'-?\d+(?:\.\d+)?', text)
+    if not match:
+        return None
+    number = float(match.group(0))
+    if text.endswith('k'):
+        number *= 1000
+    elif text.endswith('m'):
+        number *= 1000000
+    return int(number) if number.is_integer() else round(number, 2)
+
+def _backlink_approval(value):
+    text = re.sub(r'\s+', ' ', str(value or '').strip().lower())
+    if not text:
+        return 'Not provided'
+    if any(term in text for term in ('not approved', 'unapproved', 'rejected', 'declined', 'disapproved', 'removed', 'denied')):
+        return 'Not approved'
+    if text in {'approved', 'accepted', 'published', 'live', 'active', 'yes', 'true', '1', 'verified'}:
+        return 'Approved'
+    if any(term in text for term in ('approved', 'accepted', 'published', 'live', 'active', 'verified')):
+        return 'Approved'
+    if any(term in text for term in ('pending', 'submitted', 'awaiting', 'in review', 'to review', 'review')):
+        return 'Pending'
+    return 'Unclear: ' + str(value).strip()[:60]
+
+@app.post('/api/backlinks/analyze-upload')
+async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(...)):
+    filename = (file.filename or 'backlinks').strip()[:255]
+    allowed = {'.csv', '.tsv', '.txt', '.xlsx', '.docx', '.pdf'}
+    if Path(filename).suffix.lower() not in allowed:
+        raise HTTPException(400, 'Supported files: CSV, TSV, TXT, XLSX, DOCX and PDF.')
+    raw = await file.read(10_000_001)
+    if len(raw) > 10_000_000:
+        raise HTTPException(413, 'The upload is too large. Maximum file size is 10 MB.')
+    target_domain = ''
+    if site.strip():
+        try:
+            target_domain = normalize_site_domain(site)
+        except ValueError as exc:
+            raise HTTPException(400, 'Target website: ' + str(exc))
+    try:
+        source_rows, headers, parser_name = _read_backlink_rows(filename, raw)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, 'Could not read this backlink document. Please check that it is not password-protected or damaged.')
+    if not source_rows:
+        raise HTTPException(400, 'No backlink rows or URLs were found in this document.')
+
+    source_col = header_lookup(headers, [
+        'Linking page', 'Linking page URL', 'Source URL', 'Source page', 'Source page URL',
+        'Referring page URL', 'Referring page', 'Referring URL', 'Backlink URL',
+        'URL', 'Page URL', 'Referring domain', 'Source domain', 'Domain'
+    ])
+    if not source_col:
+        # Some exports use an unlabelled or provider-specific column name.
+        best_column = None
+        best_count = 0
+        for header in headers:
+            count = sum(1 for row in source_rows if clean_http_url(str(row.get(header, '') or '')))
+            if count > best_count:
+                best_column, best_count = header, count
+        if best_count:
+            source_col = best_column
+    if not source_col:
+        raise HTTPException(400, 'Could not identify a linking-page URL column. Include a column such as “Source URL”, “Linking page” or “Referring page URL”.')
+
+    target_col = header_lookup(headers, [
+        'Target URL', 'Target page', 'Destination URL', 'Linked page', 'Target URL if different',
+        'To URL', 'Destination page'
+    ])
+    anchor_col = header_lookup(headers, ['Anchor text', 'Anchor', 'Linking text', 'Link text'])
+    spam_col = header_lookup(headers, [
+        'Spam score', 'SpamScore', 'Spam risk score', 'Toxicity score', 'Toxic score',
+        'Toxicity', 'Spam risk'
+    ])
+    views_col = header_lookup(headers, [
+        'Page views', 'Views', 'Referral visits', 'Referral traffic visits', 'Visits', 'Sessions'
+    ])
+    approval_col = header_lookup(headers, [
+        'Approval status', 'Approval', 'Approved status', 'Approved', 'Link status',
+        'Placement status', 'Review status', 'Status'
+    ])
+    link_type_col = header_lookup(headers, ['Link type', 'Follow status', 'Rel', 'Link attribute'])
+    da_col = header_lookup(headers, ['Domain authority', 'DA', 'Moz DA'])
+    dr_col = header_lookup(headers, ['Domain rating', 'DR', 'Ahrefs DR'])
+
+    normalized = []
+    for source_row in source_rows:
+        source_url = clean_http_url(str(source_row.get(source_col, '') or ''))
+        if not source_url:
+            continue
+        source_domain = host_of(source_url)
+        if not source_domain:
+            continue
+        target_url = clean_http_url(str(source_row.get(target_col, '') or '')) if target_col else ''
+        if not target_url and target_domain:
+            target_url = 'https://' + target_domain
+        if target_url and host_of(target_url) == source_domain:
+            continue
+        anchor = str(source_row.get(anchor_col, '') or '').strip()[:1000] if anchor_col else ''
+        spam_score = _backlink_metric_number(source_row.get(spam_col, '')) if spam_col else None
+        views = _backlink_metric_number(source_row.get(views_col, '')) if views_col else None
+        approval_raw = str(source_row.get(approval_col, '') or '').strip() if approval_col else ''
+        link_type = str(source_row.get(link_type_col, '') or '').strip()[:80] if link_type_col else ''
+        da = _backlink_metric_number(source_row.get(da_col, '')) if da_col else None
+        dr = _backlink_metric_number(source_row.get(dr_col, '')) if dr_col else None
+        normalized.append({
+            'source_url': source_url,
+            'source_domain': source_domain,
+            'target_url': target_url,
+            'anchor_text': anchor,
+            'spam_score': spam_score,
+            'views': views,
+            'approval_status': _backlink_approval(approval_raw) if approval_col else 'Not provided',
+            'approval_source': approval_col or '',
+            'link_type': link_type or 'Not provided',
+            'domain_authority': da,
+            'domain_rating': dr
+        })
+        if len(normalized) > 100000:
+            raise HTTPException(413, 'The document contains more than 100,000 backlink rows. Upload a smaller report.')
+
+    if not normalized:
+        raise HTTPException(400, 'No usable backlink URLs were found. Check the source URL column and try again.')
+
+    anchor_counts = Counter(
+        re.sub(r'\s+', ' ', item['anchor_text'].lower()).strip()
+        for item in normalized if item['anchor_text'].strip()
+    )
+    risky_terms = re.compile(
+        r'\b(casino|gambling|poker|sports betting|adult|porn|xxx|viagra|levitra|payday loan|essay writing)\b',
+        flags=re.I
+    )
+    commercial_terms = re.compile(
+        r'\b(buy|cheap|discount|best price|payday|casino|betting|viagra|loan offer)\b',
+        flags=re.I
+    )
+    high_risk_count = review_count = low_risk_count = insufficient_count = approved_count = pending_count = 0
+    known_views = 0
+    rows_with_views = 0
+    analyzed = []
+    for item in normalized:
+        risk_score = item['spam_score']
+        reasons = []
+        if risk_score is not None:
+            reasons.append('Source report spam/toxicity score: ' + str(risk_score))
+        else:
+            risk_score = 0
+            combined_text = item['source_url'] + ' ' + item['anchor_text']
+            terms = risky_terms.findall(combined_text)
+            if terms:
+                risk_score += min(70, len(terms) * 35)
+                reasons.append('Potentially risky topic terms found in URL or anchor text')
+            anchor_key = re.sub(r'\s+', ' ', item['anchor_text'].lower()).strip()
+            if anchor_key and anchor_counts[anchor_key] >= 4 and commercial_terms.search(anchor_key):
+                risk_score += 30
+                reasons.append('Repeated commercial exact-match anchor text (' + str(anchor_counts[anchor_key]) + ' rows)')
+            risk_score = min(100, risk_score)
+
+        if item['spam_score'] is not None:
+            if risk_score >= 50:
+                risk_level = 'High risk'
+                high_risk_count += 1
+            elif risk_score >= 20:
+                risk_level = 'Review'
+                review_count += 1
+            else:
+                risk_level = 'No clear red flag'
+                low_risk_count += 1
+        elif risk_score >= 60:
+            risk_level = 'High risk'
+            high_risk_count += 1
+        elif risk_score >= 30:
+            risk_level = 'Review'
+            review_count += 1
+        elif not item['anchor_text']:
+            risk_level = 'Insufficient data'
+            insufficient_count += 1
+            reasons.append('No spam score or anchor text was supplied; inspect the source page manually')
+        else:
+            risk_level = 'No clear red flag'
+            low_risk_count += 1
+            if not reasons:
+                reasons.append('No obvious spam signal in the supplied URL and anchor fields; this is not proof that the link is safe')
+
+        approval = item['approval_status']
+        if approval == 'Approved':
+            approved_count += 1
+        elif approval == 'Pending':
+            pending_count += 1
+        if item['views'] is not None:
+            known_views += item['views']
+            rows_with_views += 1
+        item.update({
+            'risk_level': risk_level,
+            'risk_score': risk_score if (item['spam_score'] is not None or reasons) else None,
+            'risk_reason': '; '.join(reasons) if reasons else 'Insufficient source information for a reliable assessment'
+        })
+        analyzed.append(item)
+
+    order = {'High risk': 0, 'Review': 1, 'Insufficient data': 2, 'No clear red flag': 3}
+    analyzed.sort(key=lambda item: (order.get(item['risk_level'], 4), -int(item.get('risk_score') or 0), item['source_domain']))
+    return {
+        'ok': True,
+        'file_name': filename,
+        'target_site': target_domain,
+        'parser': parser_name,
+        'source_rows': len(source_rows),
+        'analyzed_backlinks': len(analyzed),
+        'high_risk_count': high_risk_count,
+        'review_count': review_count,
+        'low_risk_count': low_risk_count,
+        'insufficient_data_count': insufficient_count,
+        'approved_count': approved_count,
+        'pending_count': pending_count,
+        'approval_column': approval_col or '',
+        'views_column': views_col or '',
+        'total_known_views': known_views if views_col else None,
+        'rows_with_view_count': rows_with_views,
+        'spam_score_column': spam_col or '',
+        'risk_method': 'Uploaded spam/toxicity score when available; otherwise a limited URL/anchor-text heuristic. Risk labels are screening flags, not proof of spam or a Google penalty.',
+        'limits': 'Actual page views are shown only when a views/visits column exists in the upload. Approval is shown only when a status/approval column exists. The tool does not have access to private Google Analytics data.',
+        'rows_returned': min(len(analyzed), 1000),
+        'rows': analyzed[:1000]
+    }
+
 
 @app.post('/api/backlinks/import')
 async def import_backlinks(site: str = Form(...), file: UploadFile = File(...), client_date: str = Form(''), client_month: str = Form('')):
