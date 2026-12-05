@@ -1,20 +1,33 @@
-# Deployment
+# SEO Master Pro — deployment and features
 
-This is a FastAPI application serving the frontend at `/` and API routes under `/api`.
+The service is a FastAPI application that serves the frontend at `/` and JSON APIs under `/api`.
 
-## Docker deployment
+## Docker / Render
 - Runtime: Docker
 - Dockerfile: `Dockerfile`
 - App listens on `0.0.0.0:$PORT` (default 8000)
 - Health check: `GET /api/health`
+- Render Blueprint configuration: `render.yaml`
 
-## Render
-1. Create a Render Web Service from this GitHub repository.
-2. Select the Docker runtime and the free instance for a test deployment.
-3. Deploy the service.
-4. Test `https://<your-service>.onrender.com/api/health` and the homepage.
+## Backlink Tracker
+1. Open **Backlink Tracker** in the app.
+2. Enter the domain being tracked.
+3. Export a page-level backlink CSV from Google Search Console's Links report (Latest links) or another backlink provider.
+4. Upload the CSV. The first upload is a baseline; upload a later report to compare current links with the previous report.
+5. The dashboard shows links in the latest export, unique referring domains, links newly detected or no longer listed versus the previous upload, upload history, and available date fields.
 
-## Important
-Render free web services have an ephemeral filesystem and may spin down when idle. SQLite data may be lost when the instance restarts or is redeployed. For durable saved research, use persistent storage or move the database to managed PostgreSQL. The free hosting plan is suitable for evaluation, not a guarantee of production uptime.
+Daily and monthly counts are based on the date the tracker first observes a link in successive uploads. They are not proof of the exact date a link was created. If a source provides a reliable first-seen date column, the tracker also reports those values. A `Last crawled` date is a crawl timestamp, not a link-created timestamp.
 
-No API keys are required for the included autocomplete endpoint. Search volume, CPC and true keyword difficulty require a separate authorized data provider; the app does not invent these metrics.
+## Other features
+- Google Autocomplete keyword suggestions with country and language options.
+- On-page SEO checklist for public HTML pages.
+- Competitor page inspection.
+- Saved research reports in SQLite.
+- CSV export from the browser.
+- Google Trends exploration links.
+
+## Metric accuracy
+Google Search Console's Links report is a sample, not a complete backlink database. Autocomplete suggestions are search phrase ideas, not verified monthly search volume. Unrestricted monthly volume, CPC and true keyword difficulty need a separate authorized data provider. The app does not fabricate these figures.
+
+## Free hosting limitations
+Render Free services can spin down after inactivity and their local filesystem is ephemeral. SQLite research history may be lost when the instance restarts or redeploys. For durable history, configure persistent storage or a managed database.

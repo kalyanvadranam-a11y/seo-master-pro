@@ -1,32 +1,16 @@
 # SEO Master Pro
 
-A full-stack keyword-research and on-page SEO audit workspace built with FastAPI, vanilla HTML/CSS/JavaScript, and SQLite.
+SEO keyword research, website audit and backlink tracking workspace built with FastAPI, HTML/CSS/JavaScript and SQLite.
 
-## Deploy publicly on Render
+## Public deployment
+This repository includes `render.yaml` and a Dockerfile. Connect the repository to Render and create a Blueprint to deploy the service. The application serves its frontend at `/`; the health endpoint is `/api/health`.
 
-This repository includes `render.yaml` and a Dockerfile. After connecting your Render account to GitHub, create a **Blueprint** from this repository and review the proposed `seo-master-pro` web service before deploying. Render will build the Dockerfile and expose a public `onrender.com` URL. The app health endpoint is `/api/health`.
+## Backlink Tracker
+Open **Backlink Tracker**, enter a domain, and upload a page-level backlink CSV (for example, an export from Google Search Console's Links report). The first upload is a baseline. Upload later reports to compare backlinks with the previous snapshot and track newly observed and no-longer-listed links, referring domains and upload history.
 
-## Features
+Important: counts are limited to the source report. Google Search Console's Links report is a sample, not a comprehensive backlink index. The daily/monthly new counts show when this tracker first observed links across successive uploads; they do not prove the exact link creation date. `Last crawled` means the referring page's crawl date, not when the backlink was created.
 
-- Google Autocomplete keyword suggestions with country and language selection.
-- On-page SEO checklist for public HTML websites.
-- Competitor page inspection using the same on-page checks.
-- Saved research reports stored in SQLite.
-- CSV export from the browser.
-- Google Trends exploration links.
+Keyword autocomplete suggestions do not provide verified monthly search volume, CPC or keyword difficulty. These metrics require an authorized data provider; this free-first app does not invent them.
 
-## Metric accuracy
-
-Autocomplete suggestions are search phrase ideas, not verified monthly search volume. Unrestricted Google volume, CPC, and keyword difficulty data are not supplied by this free endpoint, so the app marks those figures unavailable instead of inventing them. The SEO audit score is a checklist heuristic, not a Google ranking metric.
-
-## Repository build files
-
-The two application source files are stored as `app.py.gz` and `index.html.gz` in this repository. The Dockerfile expands them to `app.py` and `index.html` during the image build before starting Uvicorn.
-
-## Free hosting limitations
-
-Render Free web services sleep after 15 minutes without traffic and can take about a minute to wake. Their filesystem is ephemeral, so SQLite saved reports can be lost when the service restarts, sleeps, or redeploys. Use this free deployment for testing, not as permanent storage for important data. See [Render's free-plan limitations](https://render.com/docs/free).
-
-## Local Windows use
-
-The downloadable project ZIP includes the regular `app.py` and `index.html` files. Extract the ZIP, install Python 3.10+, run `start.bat`, and open `http://127.0.0.1:8000`.
+## Free hosting note
+The Render free service may sleep during inactivity and has an ephemeral filesystem. SQLite history can be lost on restart or redeploy; use persistent storage or a managed database for durable records.
