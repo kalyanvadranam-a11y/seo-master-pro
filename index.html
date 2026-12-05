@@ -213,7 +213,7 @@
 </div>
 <div class="card" style="margin-top:15px">
  <div class="paneltitle">3. Discover relevant backlink opportunities</div>
- <div class="sub">These searches help you find real websites that may accept relevant submissions. Review each site's rules and audience before contacting it; search results are prospects, not confirmed placements.</div>
+ <div class="sub">Search live Google organic results for websites in your campaign’s industry. Results are candidate publishers and resource pages—not confirmed backlink placements.</div>
  <div class="formrow">
   <select id="link-search-type" class="field">
    <option value="all">All opportunity types</option><option value="guest">Guest articles / editorial</option><option value="resource">Resource pages</option><option value="directory">Business directories</option><option value="association">Industry associations</option><option value="partner">Partners / suppliers</option><option value="community">Communities / useful resources</option><option value="roundup">Expert roundups</option>
@@ -221,6 +221,7 @@
   <button class="btn" onclick="searchLinkProspects()">Find prospect websites ↗</button>
  </div>
  <div id="link-search-results" class="history-list" style="margin-top:14px"><div class="empty">Select a campaign, then find relevant prospect websites.</div></div>
+ <div class="notice">Live prospect results use your existing DataForSEO API credentials in Render Environment. Each search may incur a provider charge, displayed with the results. Without credentials the app will explain what needs connecting; it will not invent website URLs.</div>
 </div>
 <div class="card" style="margin-top:15px">
  <div class="paneltitle">4. Save a prospect</div>
@@ -585,23 +586,58 @@ async function loadLinkProspects(){
    '</tr>').join('')+'</tbody></table>';
  }catch(error){table.innerHTML='<div class="empty">'+esc(error.message||'Could not load prospects.')+'</div>';}
 }
-function searchLinkProspects(){
- if(!activeLinkCampaign){document.getElementById('link-search-results').innerHTML='<div class="empty">Create or select a website campaign first.</div>';return;}
- const niche=activeLinkCampaign.niche||activeLinkCampaign.site_domain;
- const country=activeLinkCampaign.country&&activeLinkCampaign.country!=='Any'?activeLinkCampaign.country:'';
- const type=document.getElementById('link-search-type').value;
- const defs=[
-  {key:'guest',label:'Guest articles and editorial contributions',kind:'Guest post',query:'"'+niche+'" ("write for us" OR "guest post" OR "contributor guidelines") '+country},
-  {key:'resource',label:'Relevant resource pages',kind:'Resource page',query:'"'+niche+'" ("recommended resources" OR "useful links" OR "resource page") '+country},
-  {key:'directory',label:'Business and professional directories',kind:'Business listing',query:'"'+niche+'" ("submit your business" OR "add a listing" OR "business directory") '+country},
-  {key:'association',label:'Industry associations and member directories',kind:'Industry association',query:'"'+niche+'" ("industry association" OR "member directory" OR "professional association") '+country},
-  {key:'partner',label:'Partnership and supplier opportunities',kind:'Partner / supplier',query:'"'+niche+'" ("partner with us" OR "become a partner" OR "supplier directory") '+country},
-  {key:'community',label:'Communities and helpful resource collections',kind:'Community resource',query:'"'+niche+'" ("community resources" OR "submit a resource" OR "recommended websites") '+country},
-  {key:'roundup',label:'Expert roundups and specialist contributions',kind:'Expert roundup',query:'"'+niche+'" ("expert roundup" OR "industry experts" OR "expert contribution") '+country}
- ].filter(item=>type==='all'||item.key===type);
- document.getElementById('link-search-results').innerHTML=defs.map(item=>
-  '<div class="history-item"><div><b>'+esc(item.label)+'</b><div class="backlink-meta">'+esc(item.kind)+' · Search phrase tailored to '+esc(niche)+'</div></div><a href="https://www.google.com/search?q='+encodeURIComponent(item.query)+'" target="_blank" rel="noopener noreferrer">Search Google ↗</a></div>'
- ).join('');
+let activeSearchProspects=[],activeSearchQuery='';
+async function searchLinkProspects(){
+ const results=document.getElementById('link-search-results');
+ if(!activeLinkCampaign){results.innerHTML='<div class="empty">Create or select a website campaign first.</div>';return;}
+ const category=document.getElementById('link-search-type').value;
+ results.innerHTML='<div class="empty">Searching relevant websites for '+esc(activeLinkCampaign.niche||activeLinkCampaign.site_domain)+'…</div>';
+ try{
+  const response=await fetch('/api/backlink-prospects/search?campaign_id='+encodeURIComponent(activeLinkCampaignId)+'&category='+encodeURIComponent(category));
+  const data=await response.json();
+  if(!response.ok)throw Error(data.detail||'Could not search prospect websites.');
+  activeSearchProspects=Array.isArray(data.results)?data.results:[];
+  activeSearchQuery=data.query||'';
+  if(!activeSearchProspects.length){
+   results.innerHTML='<div class="empty">No organic website results were returned for this category. Try another backlink type or a broader industry description.</div>';
+   return;
+  }
+  results.innerHTML='<div class="backlink-meta">Found '+activeSearchProspects.length+' candidate websites · '+esc(data.country)+' · Provider: '+esc(data.provider)+' · Provider charge for this search: $'+Number(data.provider_cost_usd||0).toFixed(5)+'</div>'+
+   '<div class="backlink-help">'+esc(data.notice)+'</div>'+
+   activeSearchProspects.map((item,index)=>
+    '<div class="history-item"><div style="min-width:0;flex:1"><b>'+esc(item.title)+'</b>'+
+    '<div class="backlink-meta"><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.domain)+'</a> · '+esc(item.opportunity_type)+'</div>'+
+    '<div class="hint">'+esc(item.description||'No description supplied by the search result.')+'</div></div>'+
+    '<button class="btn secondary small" onclick="saveFoundProspect('+index+')" '+(item.saved?'disabled':'')+'>'+(item.saved?'Saved':'Save prospect')+'</button></div>'
+   ).join('');
+ }catch(error){
+  results.innerHTML='<div class="notice">'+esc(error.message||'Could not search prospect websites.')+'</div>';
+ }
+}
+async function saveFoundProspect(index){
+ const item=activeSearchProspects[index];
+ if(!item||!activeLinkCampaignId)return;
+ try{
+  const payload={
+   prospect_name:item.title||item.domain,
+   prospect_url:item.url,
+   opportunity_type:item.opportunity_type||'Other',
+   target_url:activeLinkCampaign.website_url,
+   notes:'Discovered in organic search. Search phrase: '+activeSearchQuery+'. Check editorial/submission eligibility before outreach.'
+  };
+  const response=await fetch('/api/backlink-campaigns/'+activeLinkCampaignId+'/opportunities',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+  });
+  const data=await response.json();
+  if(!response.ok)throw Error(data.detail||'Could not save this prospect.');
+  activeSearchProspects[index].saved=true;
+  document.getElementById('link-prospect-status').textContent='Saved '+(item.title||item.domain)+' to this campaign.';
+  await loadLinkProspects();
+  const button=document.querySelectorAll('#link-search-results button')[index];
+  if(button){button.disabled=true;button.textContent='Saved';}
+ }catch(error){
+  document.getElementById('link-prospect-status').textContent=error.message||'Could not save this prospect.';
+ }
 }
 async function addLinkProspect(){
  if(!activeLinkCampaignId){document.getElementById('link-prospect-status').textContent='Create or select a campaign first.';return;}
