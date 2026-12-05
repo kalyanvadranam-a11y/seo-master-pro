@@ -539,6 +539,77 @@ def fetch(url):
 
 @app.get('/',response_class=HTMLResponse)
 def home(): return (BASE/'index.html').read_text(encoding='utf-8')
+_TRAFFIC_TEST_CALLS = []
+_TRAFFIC_TEST_MAX_PER_MINUTE = 20
+_TRAFFIC_TEST_MAX_PER_DAY = 200
+
+@app.get('/api/traffic-test/check')
+def traffic_test_check(url: str, request: FastAPIRequest):
+    """Perform one bounded HEAD availability check; never load page content or run browser scripts."""
+    raw = (url or '').strip()
+    if len(raw) > 2048:
+        raise HTTPException(400, 'The website URL is too long.')
+    candidate = raw if re.match(r'^https?://', raw, flags=re.I) else 'https://' + raw
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        raise HTTPException(400, 'Enter a valid public website URL beginning with https://.')
+    if parsed.port and parsed.port not in (80, 443):
+        raise HTTPException(400, 'Only standard HTTP/HTTPS ports are supported.')
+    try:
+        validate_public_host(parsed.hostname)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    now = datetime.now(timezone.utc)
+    minute_ago = now.timestamp() - 60
+    day_key = now.date().isoformat()
+    global _TRAFFIC_TEST_CALLS
+    _TRAFFIC_TEST_CALLS = [stamp for stamp in _TRAFFIC_TEST_CALLS if stamp > minute_ago - 86400]
+    calls_last_minute = sum(1 for stamp in _TRAFFIC_TEST_CALLS if stamp > minute_ago)
+    if calls_last_minute >= _TRAFFIC_TEST_MAX_PER_MINUTE:
+        raise HTTPException(429, 'The shared website-monitoring limit has been reached. Try again later.')
+    calls_today = sum(1 for stamp in _TRAFFIC_TEST_CALLS if datetime.fromtimestamp(stamp, timezone.utc).date().isoformat() == day_key)
+    if calls_today >= _TRAFFIC_TEST_MAX_PER_DAY:
+        raise HTTPException(429, 'The shared daily website-monitoring limit has been reached.')
+    _TRAFFIC_TEST_CALLS.append(now.timestamp())
+    probe_url = candidate.split('#', 1)[0]
+    started = datetime.now(timezone.utc).timestamp()
+    req = Request(probe_url, headers={
+        'User-Agent': 'SEO-Master-Pro-Monitor/1.0 (+single HEAD availability check)',
+        'Accept': '*/*'
+    }, method='HEAD')
+    try:
+        try:
+            response = SAFE_OPENER.open(req, timeout=8)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            status = getattr(response, 'status', None) or response.getcode()
+            final_url = response.geturl()
+    except (URLError, TimeoutError, socket.timeout) as exc:
+        reason = getattr(exc, 'reason', None)
+        message = str(reason or exc)[:180]
+        return {
+            'ok': False, 'url': probe_url, 'status': None,
+            'latency_ms': round((datetime.now(timezone.utc).timestamp() - started) * 1000),
+            'message': 'Could not reach the website: ' + message,
+            'method': 'HEAD'
+        }
+    except Exception as exc:
+        return {
+            'ok': False, 'url': probe_url, 'status': None,
+            'latency_ms': round((datetime.now(timezone.utc).timestamp() - started) * 1000),
+            'message': str(exc)[:180], 'method': 'HEAD'
+        }
+    latency = round((datetime.now(timezone.utc).timestamp() - started) * 1000)
+    passed = 200 <= int(status) < 400
+    return {
+        'ok': passed, 'url': probe_url, 'final_url': final_url,
+        'status': int(status), 'latency_ms': latency,
+        'message': 'Website responded to a HEAD request.' if passed else 'Website returned an HTTP error or unavailable status.',
+        'method': 'HEAD'
+    }
+
+
 @app.get('/api/health')
 def health(): return {'ok':True,'product':'SEO Master Pro','version':'1.0.0'}
 @app.get('/api/keywords')
