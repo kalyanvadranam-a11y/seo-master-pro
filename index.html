@@ -249,7 +249,25 @@
  <div class="tablewrap" id="link-prospect-table"><div class="empty">Choose a campaign to see saved prospects.</div></div>
 </div>
 <div class="card" style="margin-top:15px">
- <div class="paneltitle">6. Prepare a personalized outreach draft</div>
+ <div class="paneltitle">6. Create a backlink article draft on your authorized WordPress site</div>
+ <div class="sub">This publishes a private draft to a WordPress site you own or have explicit permission to use. It does not publish to third-party sites without authorization.</div>
+ <div class="notice">Admin setup required: configure WP_PUBLISH_SITE_URL, WP_PUBLISH_USERNAME and WP_PUBLISH_APP_PASSWORD in Render Environment. Use a dedicated WordPress Application Password over HTTPS. Never paste your WordPress password into this page or chat.</div>
+ <div class="formrow">
+  <input id="wp-draft-title" class="field grow" maxlength="180" placeholder="Article title">
+ </div>
+ <div class="formrow">
+  <input id="wp-draft-anchor" class="field grow" maxlength="180" placeholder="Natural anchor text">
+  <input id="wp-draft-target" class="field grow" placeholder="Target page URL on the campaign website">
+ </div>
+ <textarea id="wp-draft-body" class="field" rows="8" style="height:auto;width:100%;padding:12px;margin-top:14px;resize:vertical" placeholder="Write an original, useful article for the publisher's readers (at least 120 characters). Separate paragraphs with a blank line."></textarea>
+ <div class="formrow">
+  <button id="wp-draft-submit" class="btn" onclick="createWordPressDraft()">Create WordPress draft</button>
+ </div>
+ <div id="wp-draft-status" class="status" aria-live="polite"></div>
+ <div id="wp-draft-result" class="hidden backlink-help"></div>
+</div>
+<div class="card" style="margin-top:15px">
+ <div class="paneltitle">7. Prepare a personalized outreach draft</div>
  <div class="sub">Generate a draft for a saved prospect, review it and personalize it before sending. Nothing is sent automatically.</div>
  <div class="formrow">
   <select id="link-outreach-select" class="field grow"><option value="">No prospects yet</option></select>
@@ -629,6 +647,30 @@ async function deleteLinkProspect(ident){
   const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not delete prospect.');
   await loadLinkCampaigns(activeLinkCampaignId);
  }catch(error){alert(error.message||'Could not delete prospect.');}
+}
+async function createWordPressDraft(){
+ if(!activeLinkCampaignId){document.getElementById('wp-draft-status').textContent='Create or select a campaign first.';return;}
+ const payload={
+  title:document.getElementById('wp-draft-title').value.trim(),
+  anchor_text:document.getElementById('wp-draft-anchor').value.trim(),
+  target_url:document.getElementById('wp-draft-target').value.trim()||activeLinkCampaign.website_url,
+  body:document.getElementById('wp-draft-body').value.trim()
+ };
+ const status=document.getElementById('wp-draft-status'),result=document.getElementById('wp-draft-result');
+ if(!payload.title){status.textContent='Enter an article title.';return;}
+ if(payload.body.length<120){status.textContent='Write at least 120 characters of original article content.';return;}
+ const button=document.getElementById('wp-draft-submit');
+ button.disabled=true;button.textContent='Creating draft…';result.classList.add('hidden');
+ try{
+  const response=await fetch('/api/backlink-campaigns/'+activeLinkCampaignId+'/wordpress-draft',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+  });
+  const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not create the WordPress draft.');
+  status.textContent='WordPress draft created successfully. No public post has been published.';
+  result.classList.remove('hidden');
+  result.innerHTML='<b>Draft created</b><br>Publisher: '+esc(data.publisher)+'<br>Post ID: '+esc(data.post_id)+'<br>Link attribute: '+esc(data.link_rel)+'<br><a href="'+esc(data.edit_url)+'" target="_blank" rel="noopener noreferrer">Open draft in WordPress ↗</a>';
+ }catch(error){status.textContent=error.message||'Could not create the WordPress draft.';}
+ finally{button.disabled=false;button.textContent='Create WordPress draft';}
 }
 function generateLinkOutreach(){
  const ident=Number(document.getElementById('link-outreach-select').value);
