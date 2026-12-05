@@ -1924,6 +1924,80 @@ def search_backlink_prospects(campaign_id: int, category: str = 'all',
     }
 
 
+
+@app.get('/api/dataforseo/connection-test')
+def dataforseo_connection_test():
+    """Free authentication check using DataForSEO's uncharged user_data endpoint.
+    Returns provider status only; never exposes credentials, login, balance, or account data.
+    """
+    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
+    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
+    if not login or not password:
+        raise HTTPException(503, 'Render is missing DATAFORSEO_LOGIN or DATAFORSEO_PASSWORD.')
+
+    token = base64.b64encode(f'{login}:{password}'.encode('utf-8')).decode('ascii')
+    req = Request(
+        'https://api.dataforseo.com/v3/appendix/user_data',
+        headers={
+            'Authorization': 'Basic ' + token,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': 'SEO-Master-Pro/1.4'
+        },
+        method='GET'
+    )
+
+    def public_error(code, message=''):
+        hints = {
+            40100: 'DataForSEO did not accept the API login/password. Re-copy the API login and API password from API Access; do not use the dashboard password or Base64 field.',
+            40104: 'DataForSEO says the account is not fully verified. Complete the verification prompts in the DataForSEO dashboard.',
+            40200: 'DataForSEO says the account balance is insufficient for the requested API access.',
+            40203: 'A DataForSEO spending limit has been reached. Review API Settings and Usage.',
+            40204: 'DataForSEO reports that this API is not enabled for the account. Check API access/plans with DataForSEO support.',
+            40207: 'DataForSEO is blocking the request because an IP whitelist is enabled. Review IP Access; Render free services do not have a stable outbound IP.',
+        }
+        if code in hints:
+            return {'ok': False, 'provider': 'DataForSEO', 'provider_status_code': code, 'message': hints[code], 'check_cost_usd': 0}
+        safe = (message or 'DataForSEO rejected the free authentication check.')[:300]
+        return {'ok': False, 'provider': 'DataForSEO', 'provider_status_code': code, 'message': safe, 'check_cost_usd': 0}
+
+    try:
+        with urlopen(req, timeout=20) as response:
+            payload = json.loads(response.read(2_000_000).decode('utf-8'))
+    except HTTPError as exc:
+        try:
+            raw = exc.read(1_000_000).decode('utf-8', errors='replace')
+            body = json.loads(raw) if raw else {}
+        except Exception:
+            body = {}
+        code = body.get('status_code') if isinstance(body, dict) else None
+        message = body.get('status_message', '') if isinstance(body, dict) else ''
+        if not code and exc.code == 401:
+            code = 40100
+        return public_error(code, message)
+    except (URLError, TimeoutError, socket.timeout):
+        raise HTTPException(502, 'Could not reach DataForSEO. Try the free connection test again later.')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(502, 'DataForSEO returned an unreadable response.')
+
+    if not isinstance(payload, dict):
+        raise HTTPException(502, 'DataForSEO returned an unexpected response.')
+    code = payload.get('status_code')
+    message = payload.get('status_message', '')
+    if code != 20000:
+        return public_error(code, message)
+    tasks = payload.get('tasks') or []
+    if payload.get('tasks_error') or any(t.get('status_code') != 20000 for t in tasks if isinstance(t, dict)):
+        failed = next((t for t in tasks if isinstance(t, dict) and t.get('status_code') != 20000), {})
+        return public_error(failed.get('status_code'), failed.get('status_message', ''))
+    return {
+        'ok': True,
+        'provider': 'DataForSEO',
+        'message': 'API credentials accepted. The free connection test succeeded; no backlink lookup was run.',
+        'check_cost_usd': 0
+    }
+
+
 # Lightweight in-memory guardrails for the public paid endpoint.
 _BACKLINK_REQUESTS_BY_IP = {}
 _BACKLINK_REQUESTS_BY_DAY = {}
