@@ -122,16 +122,6 @@ async function runBacklinkCheck(){
    document.getElementById('backlink-daily-note').textContent=
     data.daily_data_available_today?data.daily_note:data.daily_unavailable_note+' Latest available day: '+(data.latest_reported_date_utc||'none returned')+'.';
   }
-  const freeCard=document.getElementById('free-referring-card');
-  const freeRows=Array.isArray(data.referring_domain_samples)?data.referring_domain_samples:[];
-  freeCard.classList.toggle('hidden',!isFree||freeRows.length===0);
-  if(isFree&&freeRows.length){
-   document.getElementById('free-referring-table').innerHTML='<table><thead><tr><th>Referring domain</th><th>OpenPageScore</th><th>PageRank score</th><th>Crawl priority</th><th>Last seen</th></tr></thead><tbody>'+
-    freeRows.map(x=>'<tr><td><b>'+esc(x.domain||'Unknown')+'</b></td><td>'+esc(x.openpage_score??'Not provided')+'</td><td>'+esc(x.pagerank_score??'Not provided')+'</td><td>'+esc(x.crawl_priority??'Not provided')+'</td><td>'+esc(x.last_seen??'Not provided')+'</td></tr>').join('')+
-    '</tbody></table>';
-  }else{
-   document.getElementById('free-referring-table').innerHTML='<div class="empty">The free crawl graph did not return a referring-domain sample for this domain.</div>';
-  }
   document.getElementById('backlink-cost').textContent=isFree
    ?'Provider charge for this check: $0.00. The free quarterly graph can show referring domains only; it cannot calculate individual backlinks or daily changes.'
    :'Provider charge for this check: '+usd(data.request_cost_usd)+' (summary: '+usd(data.request_cost_summary_usd)+'; daily history: '+usd(data.request_cost_daily_usd)+').';
