@@ -1075,11 +1075,11 @@ def _backlink_decode_text(raw):
     raise ValueError('Could not decode this file as text.')
 
 def _backlink_urls_from_text(text):
-    found = re.findall(r'https?://[^\s<>"\'])\]},;]+|www\.[^\s<>"\'])\]},;]+', text or '', flags=re.I)
+    found = re.findall(r'https?://[^\s<>"\']+|www\.[^\s<>"\']+', text or '', flags=re.I)
     cleaned = []
     seen = set()
     for value in found:
-        value = value.strip().rstrip('.,;:')
+        value = value.strip().rstrip('.,;:)]}')
         url = clean_http_url(value)
         if url and url not in seen:
             seen.add(url)
