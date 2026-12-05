@@ -14,7 +14,7 @@
 <div class="sub">Paste a domain or full website URL. No visitor account, passcode or API key is required.</div>
 <div class="formrow"><input id="backlink-url" class="field grow" placeholder="example.com or https://example.com/page" autocomplete="url" onkeydown="if(event.key==='Enter')runBacklinkCheck()"><button id="backlink-check-btn" class="btn" onclick="runBacklinkCheck()">Check backlinks</button></div>
 <div class="status" id="backlink-status"></div>
-<div class="backlink-help"><b>Data source: DataForSEO live backlink index</b><br>This feature requires DataForSEO API credentials configured securely in Render Environment. API usage is pay-as-you-go; the actual charge for each check is shown with the results. Daily new/lost counts are based on the provider's discovery date in UTC, not proof of the exact date a link was published.</div>
+<div class="backlink-help"><b>Data source: DataForSEO live backlink index</b><br>Free mode uses OpenPageScore/Common Crawl and reports referring domains in its latest quarterly graph only. It does not contain individual backlink totals or daily changes. The site owner can optionally enable DataForSEO for live backlink totals and daily provider-discovered new/lost links; those API requests are paid. No visitor API key is needed.</div>
 </div>
 <div id="backlink-results" class="hidden">
 <div class="backlink-metrics">
@@ -56,25 +56,42 @@ async function runBacklinkCheck(){
  const button=document.getElementById('backlink-check-btn');
  const results=document.getElementById('backlink-results');
  if(!url){status.textContent='Enter a domain or website URL first.';input.focus();return;}
- button.disabled=true;button.textContent='Checking…';status.textContent='Requesting live backlink totals and daily discovery counts…';results.classList.add('hidden');
+ button.disabled=true;button.textContent='Checking…';status.textContent='Checking the available backlink index…';results.classList.add('hidden');
  try{
   const response=await fetch('/api/backlinks/lookup?url='+encodeURIComponent(url));
   const data=await response.json();
   if(!response.ok)throw Error(data.detail||data.message||'Backlink lookup failed.');
+  const isFree=data.is_free_fallback===true;
   const count=value=>value===null||value===undefined||value===''?'Not reported':Number(value).toLocaleString();
   const usd=value=>value===null||value===undefined?'Not reported':'$'+Number(value).toFixed(5);
-  document.getElementById('bl-total-links').textContent=count(data.total_live_backlinks);
-  document.getElementById('bl-today-new').textContent=data.daily_data_available_today?count(data.new_backlinks_today):'Not reported yet';
-  document.getElementById('bl-today-lost').textContent=data.daily_data_available_today?count(data.lost_backlinks_today):'Not reported yet';
+  document.getElementById('bl-total-links').textContent=isFree?'Not available in free index':count(data.total_live_backlinks);
+  document.getElementById('bl-today-new').textContent=isFree?'Not available in free index':(data.daily_data_available_today?count(data.new_backlinks_today):'Not reported yet');
+  document.getElementById('bl-today-lost').textContent=isFree?'Not available in free index':(data.daily_data_available_today?count(data.lost_backlinks_today):'Not reported yet');
   document.getElementById('bl-referring').textContent=count(data.referring_domains);
-  document.getElementById('bl-referring-pages').textContent=count(data.referring_pages);
-  document.getElementById('bl-new-domains').textContent=data.daily_data_available_today?count(data.new_referring_domains_today):'Not reported yet';
-  document.getElementById('bl-lost-domains').textContent=data.daily_data_available_today?count(data.lost_referring_domains_today):'Not reported yet';
-  document.getElementById('bl-daily-date').textContent=data.daily_date_utc||data.latest_reported_date_utc||'Pending';
-  document.getElementById('backlink-cost').textContent='Provider charge for this check: '+usd(data.request_cost_usd)+' (summary: '+usd(data.request_cost_summary_usd)+'; daily history: '+usd(data.request_cost_daily_usd)+').';
-  document.getElementById('backlink-source-note').textContent=data.source_note+' · Target: '+data.target+' · fetched: '+data.data_fetched_at_utc;
-  document.getElementById('backlink-daily-note').textContent=data.daily_data_available_today?data.daily_note:data.daily_unavailable_note+' Latest available day: '+(data.latest_reported_date_utc||'none returned')+'.';
-  input.value=data.target||url;localStorage.setItem('seoMasterProBacklinkUrl',url);results.classList.remove('hidden');status.textContent='Live backlink summary retrieved.';
+  document.getElementById('bl-referring-pages').textContent=isFree?'Not provided':count(data.referring_pages);
+  document.getElementById('bl-new-domains').textContent=isFree?'Not available':(data.daily_data_available_today?count(data.new_referring_domains_today):'Not reported yet');
+  document.getElementById('bl-lost-domains').textContent=isFree?'Not available':(data.daily_data_available_today?count(data.lost_referring_domains_today):'Not reported yet');
+  document.getElementById('bl-daily-date').textContent=isFree?(data.data_release||'Quarterly Common Crawl release'):(data.daily_date_utc||data.latest_reported_date_utc||'Pending');
+  const labels=document.querySelectorAll('#backlink-results .backlink-metrics .card .metriclabel');
+  if(labels.length>=8){
+   labels[0].textContent=isFree?'Individual backlinks (not in free source)':'Total live backlinks';
+   labels[1].textContent=isFree?'New backlinks today (not in free source)':'New backlinks detected today';
+   labels[2].textContent=isFree?'Lost backlinks today (not in free source)':'Lost backlinks detected today';
+   labels[3].textContent=isFree?'Referring domains in latest quarterly release':'Referring domains';
+   labels[4].textContent=isFree?'Referring pages (not provided)':'Referring pages';
+   labels[5].textContent=isFree?'New referring domains today (not provided)':'New referring domains today';
+   labels[6].textContent=isFree?'Lost referring domains today (not provided)':'Lost referring domains today';
+   labels[7].textContent=isFree?'Latest Common Crawl release':'Daily data date (UTC)';
+  }
+  document.getElementById('backlink-cost').textContent=isFree
+   ?'Provider charge for this check: $0.00. Free quarterly domain-level dataset; it does not include individual backlink totals or daily changes.'
+   :'Provider charge for this check: '+usd(data.request_cost_usd)+' (summary: '+usd(data.request_cost_summary_usd)+'; daily history: '+usd(data.request_cost_daily_usd)+').';
+  document.getElementById('backlink-source-note').textContent=(data.source_note||'')+' · Target: '+data.target+' · fetched: '+data.data_fetched_at_utc;
+  document.getElementById('backlink-daily-note').textContent=isFree
+   ?(data.daily_note||'Daily backlink changes are not available from the free quarterly domain graph.')+' Exact individual-backlink and daily counts require a live backlink index provider.'
+   :(data.daily_data_available_today?data.daily_note:data.daily_unavailable_note+' Latest available day: '+(data.latest_reported_date_utc||'none returned')+'.');
+  input.value=data.target||url;localStorage.setItem('seoMasterProBacklinkUrl',url);results.classList.remove('hidden');
+  status.textContent=isFree?'Free backlink overview loaded. Individual backlink totals and daily changes are unavailable from this free source.':'Live backlink summary retrieved.';
  }catch(error){status.textContent=error.message;}
  finally{button.disabled=false;button.textContent='Check backlinks';}
 }

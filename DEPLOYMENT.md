@@ -10,7 +10,7 @@
 
 `GET /api/backlinks/lookup?url=example.com`
 
-No visitor login, private passcode, API key or CSV file is required. The website owner must configure these server-side Render Environment variables:
+No visitor login, private passcode, API key or CSV file is required. To enable the paid full-count mode, the website owner must configure these server-side Render Environment variables:
 - `DATAFORSEO_LOGIN`
 - `DATAFORSEO_PASSWORD`
 
@@ -28,7 +28,7 @@ Response metrics:
 - `daily_data_available_today`, `daily_date_utc`.
 - `request_cost_usd`: combined provider-reported cost for the two calls.
 
-Daily new backlinks are links first detected by the provider on that UTC day, not confirmed publication timestamps. The current day's row may not be ready; missing data is returned as null and shown as “Not reported yet,” never as zero.
+Daily new backlinks are links first detected by the provider on that UTC day, not confirmed publication timestamps. This full-count and daily mode is optional and paid; without credentials the app uses the free quarterly domain graph described above. The current day's row may not be ready; missing data is returned as null and shown as “Not reported yet,” never as zero.
 
 ### Public usage guardrails
 
@@ -40,9 +40,11 @@ Official docs:
 - https://docs.dataforseo.com/v3/backlinks/summary/live/
 - https://docs.dataforseo.com/v3/backlinks/timeseries_new_lost_summary/live/
 
-## Free alternative
+## Default free mode
 
-`GET /api/backlinks/opensource?url=example.com` is retained for OpenPageScore / Common Crawl domain-level referring-domain data only.
+When DataForSEO credentials are not configured, `/api/backlinks/lookup` automatically falls back to OpenPageScore/Common Crawl. It returns referring-domain graph counts from a quarterly release only. It does not return individual backlink totals, referring-page totals, or daily new/lost events. The UI displays those unavailable values explicitly rather than substituting referring domains for backlinks or zero for missing daily data.
+
+`GET /api/backlinks/opensource?url=example.com` exposes the same free domain-level dataset directly.
 
 ## Other features
 - Google Autocomplete keyword suggestions.

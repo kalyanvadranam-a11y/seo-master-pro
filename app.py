@@ -871,6 +871,51 @@ def paid_backlink_lookup(url: str, request: FastAPIRequest):
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
+    # Free-first fallback: OpenPageScore/Common Crawl supplies referring-domain
+    # graph counts, not individual hyperlinks or daily change events.
+    dfs_login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
+    dfs_password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
+    if not dfs_login or not dfs_password:
+        free = public_backlink_lookup(url=target, limit=1000)
+        latest_domains = free.get('referring_domains_latest_release')
+        twelve_month_domains = free.get('referring_domains_12_months')
+        if latest_domains is None:
+            latest_domains = free.get('referring_domains_total')
+        return {
+            'ok': True,
+            'provider': 'OpenPageScore / Common Crawl (free)',
+            'is_free_fallback': True,
+            'target': free.get('domain') or target,
+            'scope': 'domain_level_graph',
+            'total_live_backlinks': None,
+            'referring_domains': latest_domains,
+            'referring_domains_12_months': twelve_month_domains,
+            'referring_pages': None,
+            'new_backlinks_today': None,
+            'lost_backlinks_today': None,
+            'new_referring_domains_today': None,
+            'lost_referring_domains_today': None,
+            'daily_date_utc': None,
+            'daily_data_available_today': False,
+            'latest_reported_date_utc': None,
+            'latest_reported_new_backlinks': None,
+            'latest_reported_lost_backlinks': None,
+            'data_release': free.get('data_release'),
+            'daily_note': free.get('daily_count_note'),
+            'daily_unavailable_note': free.get('daily_count_note'),
+            'data_fetched_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            'request_cost_usd': 0.0,
+            'request_cost_summary_usd': 0.0,
+            'request_cost_daily_usd': 0.0,
+            'source_note': (
+                'Free OpenPageScore/Common Crawl data. The displayed referring-domain count '
+                'is a domain-level graph count from a quarterly crawl release; it is not the '
+                'number of individual backlinks. This source does not report daily new/lost backlinks.'
+            ),
+            'count_definition': free.get('count_definition'),
+            'note': free.get('note')
+        }
+
     summary, summary_cost = _dataforseo_request(
         '/v3/backlinks/summary/live',
         [{
@@ -915,6 +960,7 @@ def paid_backlink_lookup(url: str, request: FastAPIRequest):
     return {
         'ok': True,
         'provider': 'DataForSEO Backlinks API',
+        'is_free_fallback': False,
         'target': summary.get('target') or target,
         'scope': 'domain_with_subdomains',
         'total_live_backlinks': metric_int(summary, 'backlinks'),
