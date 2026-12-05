@@ -661,7 +661,17 @@ def _wordpress_publisher_config():
     return base_url.rstrip('/') + '/', username, app_password
 
 @app.post('/api/backlink-campaigns/{campaign_id}/wordpress-draft')
-def create_wordpress_backlink_draft(campaign_id: int, data: dict):
+def create_wordpress_backlink_draft(campaign_id: int, data: dict, request: FastAPIRequest):
+    expected_key = (os.environ.get('WP_PUBLISH_API_KEY') or '').strip()
+    supplied_key = (request.headers.get('x-publisher-key') or '').strip()
+    if not expected_key:
+        raise HTTPException(
+            503,
+            'WordPress draft publishing is not enabled. Add WP_PUBLISH_API_KEY in Render Environment before using this feature.'
+        )
+    if not supplied_key or not __import__('hmac').compare_digest(supplied_key, expected_key):
+        raise HTTPException(401, 'Publisher access key is missing or incorrect.')
+
     c = db()
     campaign = c.execute('SELECT * FROM backlink_campaigns WHERE id=?', (campaign_id,)).fetchone()
     c.close()
