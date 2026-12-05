@@ -61,7 +61,7 @@ jobs:
           https://news-example.in/story,https://iskalyanjobs.com/latest-jobs,Latest jobs,28,0,Pending,dofollow,39,41
           CSV
           AUDIT_CODE=$(curl -L -sS --max-time 30 -o /tmp/backlink-audit.json -w "%{http_code}" \
-            -F "site=https://iskalyanjobs.com" \
+            -F "site=" \
             -F "file=@/tmp/backlink-audit-sample.csv;type=text/csv" \
             "$BASE/api/backlinks/analyze-upload" 2>/tmp/curl.err)
           AUDIT_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-audit.json")); print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==3 and d.get("high_risk_count")==1 and d.get("approved_count")==1 and d.get("total_known_views")==153 else 0)' 2>/dev/null || echo 0)
@@ -73,7 +73,7 @@ jobs:
           VERIFY_CODE=$(curl -L -sS --max-time 30 -o /tmp/backlink-verify.json -w "%{http_code}" \
             -H "Content-Type: application/json" \
             -X POST \
-            --data '{"target_site":"https://example.org","rows":[{"source_url":"https://example.com","target_url":"https://example.org","anchor_text":""}]}' \
+            --data '{"target_site":"","rows":[{"source_url":"https://example.com","target_url":"https://example.org","anchor_text":""}]}' \
             "$BASE/api/backlinks/verify-upload" 2>/tmp/curl.err)
           VERIFY_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-verify.json")); print(1 if d.get("ok") is True and d.get("checked_count")==1 and len(d.get("rows",[]))==1 else 0)' 2>/dev/null || echo 0)
           echo "Live backlink verification: HTTP $VERIFY_CODE; endpoint check: $VERIFY_OK"
