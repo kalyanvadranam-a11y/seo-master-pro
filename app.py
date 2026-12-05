@@ -1792,7 +1792,7 @@ def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
 # Free-first web prospect discovery uses DuckDuckGo by default; SerpApi is optional.
 
 
-# Live prospect discovery uses the existing DataForSEO credentials and is rate-limited
+# Free-first public web prospect discovery is rate-limited
 # because each Google SERP lookup may incur a provider charge.
 _LINK_PROSPECT_SEARCH_CALLS = []
 _LINK_PROSPECT_SEARCH_PER_IP_PER_HOUR = 3
@@ -2045,7 +2045,7 @@ def _check_public_backlink_rate_limit(request):
     _BACKLINK_REQUESTS_BY_DAY[day] = count + 1
 
 @app.get('/api/backlinks/lookup')
-def paid_backlink_lookup(url: str, request: FastAPIRequest):
+def free_backlink_lookup(url: str, request: FastAPIRequest):
     """Free public backlink overview. DataForSEO is deliberately not called."""
     _check_public_backlink_rate_limit(request)
     try:
