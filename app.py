@@ -691,25 +691,46 @@ def public_backlink_lookup(url: str, limit: int = 100):
     links_data = _openpagescore_get('links', {
         'domain': domain, 'direction': 'in', 'limit': 1000
     })
-    rows = links_data.get('results') or links_data.get('links') or links_data.get('domains') or []
-    if isinstance(rows, dict):
-        rows = rows.get('results') or rows.get('items') or []
-    if not isinstance(rows, list):
+    # The public API response is a list with a total count. Accept the
+    # documented items field as well as older/alternate wrapper names.
+    rows = None
+    for key in ('items', 'results', 'links', 'domains', 'data'):
+        candidate = links_data.get(key)
+        if isinstance(candidate, list):
+            rows = candidate
+            break
+        if isinstance(candidate, dict):
+            for nested_key in ('items', 'results', 'links', 'domains'):
+                nested = candidate.get(nested_key)
+                if isinstance(nested, list):
+                    rows = nested
+                    break
+            if rows is not None:
+                break
+    if rows is None:
         rows = []
 
     referring_domains = []
     for row in rows:
-        if not isinstance(row, dict):
+        if isinstance(row, str):
+            referring_domain = row.strip().lower()
+            row = {}
+        elif isinstance(row, dict):
+            referring_domain = str(
+                row.get('domain') or row.get('linking_domain') or
+                row.get('referring_domain') or row.get('source_domain') or
+                row.get('host') or ''
+            ).strip().lower()
+        else:
             continue
-        referring_domain = str(row.get('domain') or row.get('linking_domain') or '').strip().lower()
         if not referring_domain:
             continue
         referring_domains.append({
             'domain': referring_domain,
-            'openpage_score': row.get('openpage_score'),
+            'openpage_score': row.get('openpage_score') or row.get('openpagescore'),
             'pagerank_score': row.get('pagerank_score'),
             'crawl_priority': row.get('crawl_priority'),
-            'last_seen': row.get('last_seen')
+            'last_seen': row.get('last_seen') or row.get('release')
         })
 
     latest = rank.get('latest') if isinstance(rank.get('latest'), dict) else {}
