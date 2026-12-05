@@ -6,14 +6,15 @@
 - Docker port: `$PORT` (default 8000)
 - Render Blueprint: `render.yaml`
 
-## Live backlink lookup
+## Public URL-only backlink lookup
 
 `GET /api/backlinks/lookup?url=example.com`
 
-Requires server-side environment variables:
+No visitor login, private passcode, API key or CSV file is required. The website owner must configure these server-side Render Environment variables:
 - `DATAFORSEO_LOGIN`
 - `DATAFORSEO_PASSWORD`
-- `BACKLINK_ACCESS_KEY` (a private passcode you create)
+
+Visitors only paste a URL. DataForSEO credentials are used by the FastAPI backend and are never sent to the browser.
 
 The endpoint calls:
 - `POST /v3/backlinks/summary/live` with `backlinks_status_type=live`.
@@ -29,16 +30,19 @@ Response metrics:
 
 Daily new backlinks are links first detected by the provider on that UTC day, not confirmed publication timestamps. The current day's row may not be ready; missing data is returned as null and shown as “Not reported yet,” never as zero.
 
-Provider pricing is pay-as-you-go. Every user-initiated lookup can incur charges. The app returns and displays the provider's actual reported cost. Do not publish the API login/password or workspace passcode in the repository. Configure all three values only in Render Environment. The browser sends the workspace passcode in the `X-Backlink-Access-Key` header; DataForSEO credentials remain server-side.
+### Public usage guardrails
+
+Each visitor lookup can incur provider charges. The actual provider-reported cost is displayed. The public route defaults to 5 checks per client IP per hour and 50 checks across the service per UTC day. Configure `BACKLINK_PER_IP_PER_HOUR` and `BACKLINK_GLOBAL_PER_DAY` in Render Environment to change these limits. Because they are in memory, the limits reset when the service restarts; use a shared quota store for stricter production billing protection.
+
+Provider pricing: https://dataforseo.com/pricing/backlinks/backlinks
 
 Official docs:
 - https://docs.dataforseo.com/v3/backlinks/summary/live/
 - https://docs.dataforseo.com/v3/backlinks/timeseries_new_lost_summary/live/
-- https://dataforseo.com/pricing/backlinks/backlinks
 
 ## Free alternative
 
-`GET /api/backlinks/opensource?url=example.com` is retained for OpenPageScore / Common Crawl domain-level referring-domain data only. It cannot provide total page-level backlinks or daily new/lost counts.
+`GET /api/backlinks/opensource?url=example.com` is retained for OpenPageScore / Common Crawl domain-level referring-domain data only.
 
 ## Other features
 - Google Autocomplete keyword suggestions.
