@@ -642,6 +642,103 @@ def traffic_test_check(url: str, request: FastAPIRequest):
 @app.get('/api/health')
 def health(): return {'ok':True,'product':'SEO Master Pro','version':'1.0.0'}
 
+def _wordpress_publisher_config():
+    site = (os.environ.get('WP_PUBLISH_SITE_URL') or '').strip()
+    username = (os.environ.get('WP_PUBLISH_USERNAME') or '').strip()
+    app_password = (os.environ.get('WP_PUBLISH_APP_PASSWORD') or '').strip()
+    if not site or not username or not app_password:
+        raise HTTPException(
+            503,
+            'WordPress publishing is not configured. In Render → seo-master-pro → Environment, add WP_PUBLISH_SITE_URL, WP_PUBLISH_USERNAME and WP_PUBLISH_APP_PASSWORD for a WordPress website you own or are authorized to publish on. Then redeploy.'
+        )
+    try:
+        base_url, _ = _link_campaign_url(site)
+    except ValueError as exc:
+        raise HTTPException(503, 'The configured WordPress publisher URL is invalid: ' + str(exc))
+    parsed = urlparse(base_url)
+    if parsed.scheme != 'https':
+        raise HTTPException(503, 'The WordPress publishing connection must use HTTPS.')
+    return base_url.rstrip('/') + '/', username, app_password
+
+@app.post('/api/backlink-campaigns/{campaign_id}/wordpress-draft')
+def create_wordpress_backlink_draft(campaign_id: int, data: dict):
+    c = db()
+    campaign = c.execute('SELECT * FROM backlink_campaigns WHERE id=?', (campaign_id,)).fetchone()
+    c.close()
+    if not campaign:
+        raise HTTPException(404, 'Campaign not found.')
+
+    title = str(data.get('title') or '').strip()
+    body = str(data.get('body') or '').strip()
+    anchor = str(data.get('anchor_text') or campaign['site_domain']).strip()
+    target_value = str(data.get('target_url') or campaign['website_url']).strip()
+    if not title or len(title) > 180:
+        raise HTTPException(400, 'Enter an article title of 1–180 characters.')
+    if len(body) < 120 or len(body) > 20000:
+        raise HTTPException(400, 'Article content must be between 120 and 20,000 characters.')
+    if not anchor or len(anchor) > 180:
+        raise HTTPException(400, 'Enter anchor text of 1–180 characters.')
+    try:
+        target_url, target_domain = _link_campaign_url(target_value)
+    except ValueError as exc:
+        raise HTTPException(400, 'Target page: ' + str(exc))
+    if not (target_domain == campaign['site_domain'] or target_domain.endswith('.' + campaign['site_domain'])):
+        raise HTTPException(400, 'The backlink target must belong to the website in this campaign.')
+
+    publisher_url, username, app_password = _wordpress_publisher_config()
+    # The editor receives plain text, converted safely to paragraphs. The outbound
+    # backlink is always qualified as nofollow+sponsored to avoid passing ranking credit.
+    paragraphs = [part.strip() for part in re.split(r'\n\s*\n+', body) if part.strip()]
+    safe_content = ''.join('<p>' + __import__('html').escape(part).replace('\n', '<br>') + '</p>' for part in paragraphs)
+    safe_anchor = __import__('html').escape(anchor)
+    safe_target = __import__('html').escape(target_url, quote=True)
+    safe_content += (
+        '<p>Related resource: <a href="' + safe_target +
+        '" rel="nofollow sponsored">' + safe_anchor + '</a></p>'
+    )
+    api_url = urljoin(publisher_url, 'wp-json/wp/v2/posts')
+    token = base64.b64encode((username + ':' + app_password.replace(' ', '')).encode('utf-8')).decode('ascii')
+    payload = json.dumps({
+        'title': title,
+        'content': safe_content,
+        'status': 'draft'
+    }).encode('utf-8')
+    req = Request(api_url, data=payload, method='POST', headers={
+        'Authorization': 'Basic ' + token,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'User-Agent': 'SEO-Master-Pro/1.0 (authorized WordPress draft publisher)'
+    })
+    try:
+        with SAFE_OPENER.open(req, timeout=20) as response:
+            response_data = json.loads(response.read(1_000_000).decode('utf-8'))
+            http_status = response.getcode()
+    except HTTPError as exc:
+        try:
+            error_data = json.loads(exc.read(500_000).decode('utf-8'))
+            reason = error_data.get('message') or error_data.get('code') or str(exc)
+        except Exception:
+            reason = str(exc)
+        raise HTTPException(502, 'WordPress rejected the draft request: ' + str(reason)[:300])
+    except (URLError, TimeoutError, socket.timeout):
+        raise HTTPException(502, 'Could not connect to the configured WordPress publisher. Check its URL and REST API availability.')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(502, 'WordPress returned an unreadable response.')
+    post_id = response_data.get('id')
+    edit_url = publisher_url + 'wp-admin/post.php?post=' + str(post_id) + '&action=edit' if post_id else ''
+    return {
+        'ok': True,
+        'post_id': post_id,
+        'status': response_data.get('status') or 'draft',
+        'link': response_data.get('link'),
+        'edit_url': edit_url,
+        'publisher': publisher_url.rstrip('/'),
+        'http_status': http_status,
+        'link_rel': 'nofollow sponsored',
+        'message': 'Draft created in your configured WordPress publisher. Review it in WordPress before publishing.'
+    }
+
+
 _LINK_OPPORTUNITY_TYPES = {
     'Guest post', 'Resource page', 'Business listing', 'Industry association',
     'Partner / supplier', 'Community resource', 'Expert roundup', 'Other'
