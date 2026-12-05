@@ -1,4 +1,4 @@
-name: Render live smoke test
+name: Render free-first live smoke test
 
 on:
   push:
@@ -29,28 +29,35 @@ jobs:
               break
             fi
             if [ "$CODE" = "404" ]; then
-              echo "Health endpoint returned 404; stopping retries and collecting all route responses."
+              echo "Health endpoint returned 404; stopping retries and collecting route responses."
               break
             fi
             sleep 10
           done
 
           echo ""
-          echo "---- Final route checks ----"
-          for PATH_PART in "/" "/api/health" "/docs" "/openapi.json" "/api/dataforseo/connection-test"; do
+          echo "---- Public route checks ----"
+          for PATH_PART in "/" "/api/health" "/docs" "/openapi.json" "/api/providers/status"; do
             SAFE_NAME=$(echo "$PATH_PART" | tr '/.' '__')
             CODE=$(curl -L -sS --max-time 30 -o "/tmp/body_${SAFE_NAME}" -w "%{http_code}" "$BASE$PATH_PART" 2>/tmp/curl.err)
             echo "PATH=$PATH_PART HTTP=${CODE:-000}"
             echo "BODY=$(head -c 700 "/tmp/body_${SAFE_NAME}" 2>/dev/null)"
           done
 
-          echo ""
-          echo "---- Free DataForSEO credential and Sandbox diagnostics (no live API spend) ----"
-          DIAG_CODE=$(curl -L -sS --max-time 60 -o /tmp/dataforseo-diagnostic.json -w "%{http_code}" "$BASE/api/dataforseo/connection-test" 2>/tmp/curl.err)
-          echo "PATH=/api/dataforseo/connection-test HTTP=${DIAG_CODE:-000}"
-          echo "BODY=$(cat /tmp/dataforseo-diagnostic.json 2>/dev/null)"
+          PROVIDER_CODE=$(curl -L -sS --max-time 20 -o /tmp/providers.json -w "%{http_code}" "$BASE/api/providers/status" 2>/tmp/curl.err)
+          PROVIDER_BODY=$(cat /tmp/providers.json 2>/dev/null)
+          PROVIDERS_OK=0
+          if [ "$PROVIDER_CODE" = "200" ] && echo "$PROVIDER_BODY" | grep -q '"dataforseo_enabled"[[:space:]]*:[[:space:]]*false' && echo "$PROVIDER_BODY" | grep -q '"paid_data_requests_enabled"[[:space:]]*:[[:space:]]*false'; then
+            PROVIDERS_OK=1
+          fi
+          echo "Provider status: HTTP ${PROVIDER_CODE:-000}"
+          echo "Provider body: ${PROVIDER_BODY:0:1200}"
 
           if [ "$HEALTH_OK" -ne 1 ]; then
             echo "ERROR: Render health route did not return HTTP 200 with ok=true."
+            exit 1
+          fi
+          if [ "$PROVIDERS_OK" -ne 1 ]; then
+            echo "ERROR: Free-first provider status route did not confirm that paid DataForSEO requests are disabled."
             exit 1
           fi
