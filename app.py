@@ -1759,7 +1759,7 @@ def _normalize_search_result_url(value: str) -> str:
     return parsed._replace(fragment='').geturl()
 
 
-def _duckduckgo_search(def _results_from_parser(parsed_items, limit: int = 10):
+def _results_from_parser(parsed_items, limit: int = 10):
     results, seen = [], set()
     for item in parsed_items:
         url = _normalize_search_result_url(item.get('url'))
