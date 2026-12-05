@@ -1866,7 +1866,7 @@ def _bing_rss_search(query: str, limit: int = 10):
     return results
 
 
-def _search_organic_web(def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
+def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
     """Use an optional SerpApi key first; otherwise use free keyless public search."""
     api_key = (os.environ.get('SERPAPI_API_KEY') or '').strip()
     serp_error = None
