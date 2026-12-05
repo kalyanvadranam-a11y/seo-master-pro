@@ -687,8 +687,9 @@ def public_backlink_lookup(url: str, limit: int = 100):
         return data
 
     rank = _openpagescore_get('rank', {'domain': domain})
+    # OpenPageScore link lists cover the most recent four releases (~12 months).
     links_data = _openpagescore_get('links', {
-        'domain': domain, 'direction': 'in', 'limit': limit
+        'domain': domain, 'direction': 'in', 'limit': 1000
     })
     rows = links_data.get('results') or links_data.get('links') or links_data.get('domains') or []
     if isinstance(rows, dict):
@@ -714,6 +715,10 @@ def public_backlink_lookup(url: str, limit: int = 100):
     latest = rank.get('latest') if isinstance(rank.get('latest'), dict) else {}
     average = rank.get('average') if isinstance(rank.get('average'), dict) else {}
     common_crawl = rank.get('common_crawl') if isinstance(rank.get('common_crawl'), dict) else {}
+    latest_release_domains = rank.get('domains_in')
+    total_referring_domains = links_data.get('total')
+    if total_referring_domains is None:
+        total_referring_domains = len(referring_domains)
     result = {
         'ok': True,
         'query': url,
@@ -725,19 +730,28 @@ def public_backlink_lookup(url: str, limit: int = 100):
         'periods': average.get('periods') or [],
         'releases_present': average.get('releases'),
         'releases_averaged': average.get('of'),
-        'openpage_score': rank.get('openpage_score'),
+        # Scores are secondary indicators. Counts are the primary backlink metrics.
+        'openpage_score': rank.get('openpagescore') if rank.get('openpagescore') is not None else rank.get('openpage_score'),
         'pagerank_score': rank.get('pagerank_score'),
         'crawl_priority': rank.get('crawl_priority'),
-        'latest_openpage_score': latest.get('openpage_score'),
-        'referring_domains_latest_release': rank.get('domains_in'),
-        'linked_domains_latest_release': rank.get('domains_out'),
-        'referring_domains_total': links_data.get('total', rank.get('domains_in', 0)),
+        'latest_openpage_score': latest.get('openpagescore') if latest.get('openpagescore') is not None else latest.get('openpage_score'),
+        # A domain-level edge represents a referring domain, not every individual hyperlink.
+        'referring_domains_total': total_referring_domains,
+        'referring_domains_12_months': total_referring_domains,
+        'referring_domains_latest_release': latest_release_domains,
         'referring_domains_returned': len(referring_domains),
+        'individual_backlinks_total': None,
+        'new_backlinks_today': None,
+        'daily_counts_available': False,
+        'daily_count_note': 'Daily backlink changes are not available from this source. OpenPageScore imports a new Common Crawl link graph quarterly, and its graph counts domain-to-domain connections rather than individual page links.',
+        'count_definition': 'Distinct referring domains with at least one domain-level link to the target, across the last four releases (about 12 months). This is not a count of individual hyperlinks.',
+        'latest_release_definition': 'Distinct referring domains in the newest quarterly release only.',
+        'linked_domains_latest_release': rank.get('domains_out'),
         'in_latest_release': rank.get('in_latest'),
         'common_crawl_crawled': common_crawl.get('crawled'),
-        'referring_domains': referring_domains,
+        'referring_domains': referring_domains[:limit],
         'cached': False,
-        'note': 'Domain-level link graph from Common Crawl. It does not provide individual referring-page URLs or anchor text, and it is a sample rather than a complete commercial backlink index.'
+        'note': 'Common Crawl domain-level link graph. It does not provide individual referring-page URLs, anchor text, individual backlink totals or daily link-created dates. Counts are a sample of the web, not a complete commercial backlink index.'
     }
     _OPENSCORE_CACHE[domain] = {'cached_at': now, 'data': result}
     return result
