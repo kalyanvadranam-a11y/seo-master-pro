@@ -3,56 +3,47 @@
 ## Runtime
 - FastAPI frontend: `/`
 - Health check: `GET /api/health`
+- Provider status: `GET /api/providers/status`
 - Docker port: `$PORT` (default 8000)
 - Render Blueprint: `render.yaml`
 
-## Public URL-only backlink lookup
+## Free-first backlink prospect search
+
+- `GET /api/backlink-prospects/direct?url=https://example.com&category=all&country=India`
+- `GET /api/backlink-prospects/search?campaign_id=1&category=all`
+
+The application uses public DuckDuckGo HTML search by default and returns up to 10 potential sites. It does not verify placements or publish links. Results are best-effort and depend on public search-provider availability.
+
+An owner may optionally configure `SERPAPI_API_KEY` in Render Environment to use structured Google organic results through SerpApi. The API key must remain server-side. SerpApi usage is governed by the plan attached to that account key; it is not an unlimited free service.
+
+## Public backlink overview
 
 `GET /api/backlinks/lookup?url=example.com`
 
-No visitor login, private passcode, API key or CSV file is required. To enable the paid full-count mode, the website owner must configure these server-side Render Environment variables:
-- `DATAFORSEO_LOGIN`
-- `DATAFORSEO_PASSWORD`
+Uses OpenPageScore / Common Crawl domain-level link graph data. Referring-domain graph counts are not counts of every individual hyperlink. The free source does not provide a complete referring-page list or daily new/lost backlink events. Those unavailable values are returned as null rather than being invented.
 
-Visitors only paste a URL. DataForSEO credentials are used by the FastAPI backend and are never sent to the browser.
+`GET /api/backlinks/opensource?url=example.com` exposes the domain-level data directly.
 
-The endpoint calls:
-- `POST /v3/backlinks/summary/live` with `backlinks_status_type=live`.
-- `POST /v3/backlinks/timeseries_new_lost_summary/live` with `group_range=day` for the current UTC day and two preceding days.
+## Verified-site backlink data
 
-Response metrics:
-- `total_live_backlinks`: current live backlinks in the provider's index.
-- `referring_domains`, `referring_pages`.
-- `new_backlinks_today`, `lost_backlinks_today`.
-- `new_referring_domains_today`, `lost_referring_domains_today`.
-- `daily_data_available_today`, `daily_date_utc`.
-- `request_cost_usd`: combined provider-reported cost for the two calls.
+`POST /api/backlinks/bing/scan`
 
-Daily new backlinks are links first detected by the provider on that UTC day, not confirmed publication timestamps. This full-count and daily mode is optional and paid; without credentials the app uses the free quarterly domain graph described above. The current day's row may not be ready; missing data is returned as null and shown as “Not reported yet,” never as zero.
+The Bing Webmaster API can return link details for a website verified in the Bing Webmaster account. The API key is supplied per request and is not written to the application database. Competitor data is not exposed through this private-site API.
 
-### Public usage guardrails
+Official docs: https://learn.microsoft.com/en-us/bingwebmaster/
 
-Each visitor lookup can incur provider charges. The actual provider-reported cost is displayed. The public route defaults to 5 checks per client IP per hour and 50 checks across the service per UTC day. Configure `BACKLINK_PER_IP_PER_HOUR` and `BACKLINK_GLOBAL_PER_DAY` in Render Environment to change these limits. Because they are in memory, the limits reset when the service restarts; use a shared quota store for stricter production billing protection.
+## Keyword research
 
-Provider pricing: https://dataforseo.com/pricing/backlinks/backlinks
+`GET /api/keywords?q=example&country=in&language=en`
 
-Official docs:
-- https://docs.dataforseo.com/v3/backlinks/summary/live/
-- https://docs.dataforseo.com/v3/backlinks/timeseries_new_lost_summary/live/
-
-## Default free mode
-
-When DataForSEO credentials are not configured, `/api/backlinks/lookup` automatically falls back to OpenPageScore/Common Crawl. It returns referring-domain graph counts from a quarterly release only. It does not return individual backlink totals, referring-page totals, or daily new/lost events. The UI displays those unavailable values explicitly rather than substituting referring domains for backlinks or zero for missing daily data.
-
-`GET /api/backlinks/opensource?url=example.com` exposes the same free domain-level dataset directly.
+Uses Google Autocomplete for suggested phrases. These are keyword ideas, not monthly search-volume or CPC measurements. Google Search Console analytics requires owner authorization to a verified property; it is not represented as public keyword-volume data here.
 
 ## Other features
-- Google Autocomplete keyword suggestions.
 - On-page SEO checklist.
 - Competitor page inspection.
 - Saved research in SQLite.
 - CSV keyword export.
-- Google Trends links.
+- Google Trends exploration links.
 
 ## Free hosting caveat
 Render Free services may spin down after inactivity and use an ephemeral filesystem. SQLite saved research can be lost after restart or redeploy. Use persistent storage or managed PostgreSQL for durable research history.
