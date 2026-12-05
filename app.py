@@ -1668,6 +1668,135 @@ def _dataforseo_request(endpoint: str, payload):
     return result, cost
 
 
+
+# Live prospect discovery uses the existing DataForSEO credentials and is rate-limited
+# because each Google SERP lookup may incur a provider charge.
+_LINK_PROSPECT_SEARCH_CALLS = []
+_LINK_PROSPECT_SEARCH_PER_IP_PER_HOUR = 3
+_LINK_PROSPECT_SEARCH_GLOBAL_PER_DAY = 20
+_LINK_PROSPECT_SEARCH_TYPES = {
+    'all': ('Other', 'relevant websites resources directories guest contribution opportunities'),
+    'guest': ('Guest post', 'write for us guest post contributor guidelines editorial contribution'),
+    'resource': ('Resource page', 'recommended resources useful links resource page'),
+    'directory': ('Business listing', 'relevant business directory submit a listing'),
+    'association': ('Industry association', 'professional association member directory'),
+    'partner': ('Partner / supplier', 'partner directory industry partners suppliers'),
+    'community': ('Community resource', 'community resources useful industry websites'),
+    'roundup': ('Expert roundup', 'expert roundup contributor industry experts')
+}
+
+def _check_link_prospect_search_limit(request):
+    now = datetime.now(timezone.utc)
+    current = now.timestamp()
+    hour_ago = current - 3600
+    day_key = now.date().isoformat()
+    global _LINK_PROSPECT_SEARCH_CALLS
+    _LINK_PROSPECT_SEARCH_CALLS = [
+        item for item in _LINK_PROSPECT_SEARCH_CALLS
+        if item['ts'] > current - 86400
+    ]
+    ip = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+    if not ip and request.client:
+        ip = request.client.host
+    ip = ip or 'unknown'
+    recent_ip = [
+        item for item in _LINK_PROSPECT_SEARCH_CALLS
+        if item['ip'] == ip and item['ts'] > hour_ago
+    ]
+    if len(recent_ip) >= _LINK_PROSPECT_SEARCH_PER_IP_PER_HOUR:
+        raise HTTPException(429, 'Prospect search limit reached for this connection. Try again in an hour.')
+    today_count = sum(
+        1 for item in _LINK_PROSPECT_SEARCH_CALLS
+        if datetime.fromtimestamp(item['ts'], timezone.utc).date().isoformat() == day_key
+    )
+    if today_count >= _LINK_PROSPECT_SEARCH_GLOBAL_PER_DAY:
+        raise HTTPException(429, 'The shared daily prospect-search limit has been reached.')
+    _LINK_PROSPECT_SEARCH_CALLS.append({'ts': current, 'ip': ip})
+
+@app.get('/api/backlink-prospects/search')
+def search_backlink_prospects(campaign_id: int, category: str = 'all',
+                              request: FastAPIRequest = None):
+    if category not in _LINK_PROSPECT_SEARCH_TYPES:
+        raise HTTPException(400, 'Choose a valid backlink opportunity type.')
+    c = db()
+    campaign = c.execute(
+        'SELECT * FROM backlink_campaigns WHERE id=?', (campaign_id,)
+    ).fetchone()
+    c.close()
+    if not campaign:
+        raise HTTPException(404, 'Campaign not found.')
+    if request is not None:
+        _check_link_prospect_search_limit(request)
+    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
+    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
+    if not login or not password:
+        raise HTTPException(
+            503,
+            'Live website discovery needs DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render → seo-master-pro → Environment. Google results are retrieved through DataForSEO, a paid search-data provider. Add credentials only if you accept its per-search charges.'
+        )
+    opportunity_type, terms = _LINK_PROSPECT_SEARCH_TYPES[category]
+    niche = str(campaign['niche'] or campaign['site_domain']).strip()
+    country = str(campaign['country'] or 'India').strip()
+    if country.lower() == 'any':
+        country = 'India'
+    keyword = (f'"{niche}" {terms} {country}').strip()[:700]
+    search_result, provider_cost = _dataforseo_request(
+        '/v3/serp/google/organic/live/advanced',
+        [{
+            'keyword': keyword,
+            'location_name': country,
+            'language_code': 'en',
+            'depth': 10
+        }]
+    )
+    organic_items = search_result.get('items') or []
+    if not isinstance(organic_items, list):
+        organic_items = []
+    target_domain = str(campaign['site_domain'] or '').lower()
+    prospects = []
+    seen_urls = set()
+    seen_domains = set()
+    for item in organic_items:
+        if not isinstance(item, dict) or item.get('type') != 'organic':
+            continue
+        candidate = str(item.get('url') or '').strip()
+        parsed = urlparse(candidate)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+            continue
+        domain = parsed.hostname.lower().rstrip('.')
+        if domain == target_domain or domain.endswith('.' + target_domain):
+            continue
+        normalized_url = parsed._replace(fragment='').geturl()
+        if normalized_url in seen_urls or domain in seen_domains:
+            continue
+        seen_urls.add(normalized_url)
+        seen_domains.add(domain)
+        prospects.append({
+            'title': str(item.get('title') or domain)[:300],
+            'url': normalized_url,
+            'domain': domain,
+            'description': str(item.get('description') or '')[:1200],
+            'opportunity_type': opportunity_type,
+            'status': 'Prospect — review submission rules'
+        })
+        if len(prospects) >= 10:
+            break
+    return {
+        'ok': True,
+        'campaign_id': campaign_id,
+        'target_website': campaign['website_url'],
+        'category': category,
+        'opportunity_type': opportunity_type,
+        'country': country,
+        'query': keyword,
+        'provider': 'DataForSEO Google Organic SERP',
+        'provider_cost_usd': round(float(provider_cost or 0), 6),
+        'results_count': len(prospects),
+        'results': prospects,
+        'notice': 'These are relevant organic search results to review, not verified backlink placements. Check each website’s editorial and submission rules before outreach. No link is published automatically.'
+    }
+
+
 # Lightweight in-memory guardrails for the public paid endpoint.
 _BACKLINK_REQUESTS_BY_IP = {}
 _BACKLINK_REQUESTS_BY_DAY = {}
