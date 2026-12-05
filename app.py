@@ -1933,8 +1933,8 @@ def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
 
 # Free-first public web prospect discovery is rate-limited to prevent abuse.
 _LINK_PROSPECT_SEARCH_CALLS = []
-_LINK_PROSPECT_SEARCH_PER_IP_PER_HOUR = 3
-_LINK_PROSPECT_SEARCH_GLOBAL_PER_DAY = 20
+_LINK_PROSPECT_SEARCH_PER_IP_PER_HOUR = 20
+_LINK_PROSPECT_SEARCH_GLOBAL_PER_DAY = 300
 _LINK_PROSPECT_SEARCH_TYPES = {
     'all': ('Other', 'relevant websites resources directories guest contribution opportunities'),
     'guest': ('Guest post', 'write for us guest post contributor guidelines editorial contribution'),
@@ -1965,13 +1965,13 @@ def _check_link_prospect_search_limit(request):
         if item['ip'] == ip and item['ts'] > hour_ago
     ]
     if len(recent_ip) >= _LINK_PROSPECT_SEARCH_PER_IP_PER_HOUR:
-        raise HTTPException(429, 'Prospect search limit reached for this connection. Try again in an hour.')
+        raise HTTPException(429, 'This connection has used its 20 prospect searches for the last 60 minutes. Please retry after the hourly window resets.')
     today_count = sum(
         1 for item in _LINK_PROSPECT_SEARCH_CALLS
         if datetime.fromtimestamp(item['ts'], timezone.utc).date().isoformat() == day_key
     )
     if today_count >= _LINK_PROSPECT_SEARCH_GLOBAL_PER_DAY:
-        raise HTTPException(429, 'The shared daily prospect-search limit has been reached.')
+        raise HTTPException(429, 'The shared prospect-search allowance of 300 requests for today has been reached. It resets at 00:00 UTC.')
     _LINK_PROSPECT_SEARCH_CALLS.append({'ts': current, 'ip': ip})
 
 
