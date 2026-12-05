@@ -171,6 +171,35 @@ def db():
         is_current INTEGER NOT NULL DEFAULT 1,
         UNIQUE(site_domain, source_url, target_url)
     )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS backlink_campaigns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        website_url TEXT NOT NULL,
+        site_domain TEXT NOT NULL,
+        campaign_name TEXT NOT NULL,
+        niche TEXT NOT NULL DEFAULT '',
+        country TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS backlink_opportunities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        prospect_name TEXT NOT NULL DEFAULT '',
+        prospect_url TEXT NOT NULL,
+        opportunity_type TEXT NOT NULL DEFAULT 'Guest post',
+        status TEXT NOT NULL DEFAULT 'To review',
+        contact_email TEXT NOT NULL DEFAULT '',
+        anchor_text TEXT NOT NULL DEFAULT '',
+        target_url TEXT NOT NULL DEFAULT '',
+        published_url TEXT NOT NULL DEFAULT '',
+        referral_visits INTEGER NOT NULL DEFAULT 0,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(campaign_id, prospect_url)
+    )''')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_link_campaigns_domain ON backlink_campaigns(site_domain)')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_link_opportunities_campaign ON backlink_opportunities(campaign_id, status)')
     import_columns={row['name'] for row in c.execute('PRAGMA table_info(backlink_imports)').fetchall()}
     for name, definition in [('is_baseline', 'INTEGER NOT NULL DEFAULT 0'), ('local_date', "TEXT NOT NULL DEFAULT ''"), ('local_month', "TEXT NOT NULL DEFAULT ''"), ('details_complete', 'INTEGER NOT NULL DEFAULT 1')]:
         if name not in import_columns:
@@ -612,6 +641,208 @@ def traffic_test_check(url: str, request: FastAPIRequest):
 
 @app.get('/api/health')
 def health(): return {'ok':True,'product':'SEO Master Pro','version':'1.0.0'}
+
+_LINK_OPPORTUNITY_TYPES = {
+    'Guest post', 'Resource page', 'Business listing', 'Industry association',
+    'Partner / supplier', 'Community resource', 'Expert roundup', 'Other'
+}
+_LINK_OPPORTUNITY_STATUSES = {
+    'To review', 'Contacted', 'Submitted', 'Approved', 'Published',
+    'Rejected', 'No response'
+}
+
+def _link_campaign_url(value):
+    raw = str(value or '').strip()
+    if not raw or len(raw) > 2048:
+        raise ValueError('Enter a valid public website URL.')
+    candidate = raw if re.match(r'^https?://', raw, flags=re.I) else 'https://' + raw
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError('Enter a valid public website URL beginning with https://.')
+    if parsed.port and parsed.port not in (80, 443):
+        raise ValueError('Only standard HTTP/HTTPS ports are supported.')
+    validate_public_host(parsed.hostname)
+    host = parsed.hostname.lower().rstrip('.')
+    domain = host[4:] if host.startswith('www.') else host
+    clean_url = parsed._replace(fragment='').geturl()
+    return clean_url, domain
+
+def _link_campaign_payload(row):
+    result = dict(row)
+    result['opportunities'] = int(result.get('opportunities') or 0)
+    result['published_count'] = int(result.get('published_count') or 0)
+    result['referral_visits'] = int(result.get('referral_visits') or 0)
+    return result
+
+@app.post('/api/backlink-campaigns')
+def create_link_campaign(data: dict):
+    try:
+        website_url, domain = _link_campaign_url(data.get('website_url'))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    campaign_name = str(data.get('campaign_name') or '').strip()[:120]
+    niche = str(data.get('niche') or '').strip()[:120]
+    country = str(data.get('country') or 'Any').strip()[:80]
+    if not campaign_name:
+        raise HTTPException(400, 'Enter a campaign name.')
+    if not niche:
+        niche = domain
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    c = db()
+    cur = c.execute(
+        '''INSERT INTO backlink_campaigns
+           (website_url,site_domain,campaign_name,niche,country,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?)''',
+        (website_url, domain, campaign_name, niche, country, now, now)
+    )
+    ident = cur.lastrowid
+    c.commit()
+    row = c.execute('SELECT * FROM backlink_campaigns WHERE id=?', (ident,)).fetchone()
+    c.close()
+    result = dict(row)
+    result.update({'opportunities': 0, 'published_count': 0, 'referral_visits': 0})
+    return result
+
+@app.get('/api/backlink-campaigns')
+def list_link_campaigns():
+    c = db()
+    rows = c.execute('''
+        SELECT b.*,
+          COUNT(o.id) AS opportunities,
+          SUM(CASE WHEN o.status='Published' THEN 1 ELSE 0 END) AS published_count,
+          SUM(CASE WHEN o.status='Published' THEN o.referral_visits ELSE 0 END) AS referral_visits
+        FROM backlink_campaigns b
+        LEFT JOIN backlink_opportunities o ON o.campaign_id=b.id
+        GROUP BY b.id
+        ORDER BY b.id DESC
+        LIMIT 200
+    ''').fetchall()
+    c.close()
+    return [_link_campaign_payload(row) for row in rows]
+
+@app.get('/api/backlink-campaigns/{campaign_id}/opportunities')
+def list_link_opportunities(campaign_id: int):
+    c = db()
+    campaign = c.execute('SELECT * FROM backlink_campaigns WHERE id=?', (campaign_id,)).fetchone()
+    if not campaign:
+        c.close()
+        raise HTTPException(404, 'Campaign not found.')
+    rows = c.execute(
+        'SELECT * FROM backlink_opportunities WHERE campaign_id=? ORDER BY id DESC LIMIT 500',
+        (campaign_id,)
+    ).fetchall()
+    c.close()
+    return [dict(row) for row in rows]
+
+@app.post('/api/backlink-campaigns/{campaign_id}/opportunities')
+def create_link_opportunity(campaign_id: int, data: dict):
+    c = db()
+    campaign = c.execute('SELECT * FROM backlink_campaigns WHERE id=?', (campaign_id,)).fetchone()
+    if not campaign:
+        c.close()
+        raise HTTPException(404, 'Campaign not found.')
+    try:
+        prospect_url, prospect_domain = _link_campaign_url(data.get('prospect_url'))
+    except ValueError as exc:
+        c.close()
+        raise HTTPException(400, 'Prospect website: ' + str(exc))
+    opportunity_type = str(data.get('opportunity_type') or 'Other').strip()
+    if opportunity_type not in _LINK_OPPORTUNITY_TYPES:
+        c.close()
+        raise HTTPException(400, 'Choose a supported opportunity type.')
+    prospect_name = str(data.get('prospect_name') or prospect_domain).strip()[:160]
+    contact_email = str(data.get('contact_email') or '').strip()[:254]
+    if contact_email and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', contact_email):
+        c.close()
+        raise HTTPException(400, 'Enter a valid contact email address.')
+    anchor_text = str(data.get('anchor_text') or '').strip()[:180]
+    target_url = str(data.get('target_url') or campaign['website_url']).strip()
+    if target_url:
+        try:
+            target_url, target_domain = _link_campaign_url(target_url)
+        except ValueError as exc:
+            c.close()
+            raise HTTPException(400, 'Target page: ' + str(exc))
+        if not (target_domain == campaign['site_domain'] or target_domain.endswith('.' + campaign['site_domain'])):
+            c.close()
+            raise HTTPException(400, 'The target page must belong to the website in this campaign.')
+    notes = str(data.get('notes') or '').strip()[:2000]
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    try:
+        cur = c.execute(
+            '''INSERT INTO backlink_opportunities
+               (campaign_id,prospect_name,prospect_url,opportunity_type,status,contact_email,
+                anchor_text,target_url,notes,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+            (campaign_id, prospect_name, prospect_url, opportunity_type, 'To review',
+             contact_email, anchor_text, target_url, notes, now, now)
+        )
+    except sqlite3.IntegrityError:
+        c.close()
+        raise HTTPException(409, 'This prospect URL is already saved in this campaign.')
+    ident = cur.lastrowid
+    c.commit()
+    row = c.execute('SELECT * FROM backlink_opportunities WHERE id=?', (ident,)).fetchone()
+    c.close()
+    return dict(row)
+
+@app.put('/api/backlink-campaigns/{campaign_id}/opportunities/{opportunity_id}')
+def update_link_opportunity(campaign_id: int, opportunity_id: int, data: dict):
+    c = db()
+    row = c.execute(
+        'SELECT * FROM backlink_opportunities WHERE id=? AND campaign_id=?',
+        (opportunity_id, campaign_id)
+    ).fetchone()
+    if not row:
+        c.close()
+        raise HTTPException(404, 'Backlink opportunity not found.')
+    status = str(data.get('status', row['status'])).strip()
+    if status not in _LINK_OPPORTUNITY_STATUSES:
+        c.close()
+        raise HTTPException(400, 'Choose a valid opportunity status.')
+    published_url = str(data.get('published_url', row['published_url']) or '').strip()
+    if published_url:
+        try:
+            published_url, _ = _link_campaign_url(published_url)
+        except ValueError as exc:
+            c.close()
+            raise HTTPException(400, 'Published link: ' + str(exc))
+    try:
+        referral_visits = int(data.get('referral_visits', row['referral_visits']) or 0)
+    except (TypeError, ValueError):
+        c.close()
+        raise HTTPException(400, 'Referral visits must be a whole number.')
+    if referral_visits < 0 or referral_visits > 10000000:
+        c.close()
+        raise HTTPException(400, 'Referral visits must be between 0 and 10,000,000.')
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    c.execute(
+        '''UPDATE backlink_opportunities
+           SET status=?,published_url=?,referral_visits=?,updated_at=?
+           WHERE id=? AND campaign_id=?''',
+        (status, published_url, referral_visits, now, opportunity_id, campaign_id)
+    )
+    c.commit()
+    updated = c.execute(
+        'SELECT * FROM backlink_opportunities WHERE id=? AND campaign_id=?',
+        (opportunity_id, campaign_id)
+    ).fetchone()
+    c.close()
+    return dict(updated)
+
+@app.delete('/api/backlink-campaigns/{campaign_id}/opportunities/{opportunity_id}')
+def delete_link_opportunity(campaign_id: int, opportunity_id: int):
+    c = db()
+    cur = c.execute(
+        'DELETE FROM backlink_opportunities WHERE id=? AND campaign_id=?',
+        (opportunity_id, campaign_id)
+    )
+    c.commit()
+    c.close()
+    if cur.rowcount == 0:
+        raise HTTPException(404, 'Backlink opportunity not found.')
+    return {'deleted': True}
+
 @app.get('/api/keywords')
 def keywords(q:str, country:str='in', language:str='en', limit:int=80):
     q=q.strip()
