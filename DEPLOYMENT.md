@@ -12,7 +12,7 @@
 - `GET /api/backlink-prospects/direct?url=https://example.com&category=all&country=India`
 - `GET /api/backlink-prospects/search?campaign_id=1&category=all`
 
-The application uses public DuckDuckGo HTML/Lite search by default and falls back to a public Bing RSS search feed when DuckDuckGo is unavailable or challenged. It returns up to 10 potential sites, does not verify placements, and never publishes links automatically. Results are best-effort and depend on public search-provider availability.
+The application uses public DuckDuckGo HTML/Lite search by default and falls back to a public Bing RSS search feed when DuckDuckGo is unavailable or challenged. It returns up to 10 potential sites, does not verify placements, and never publishes links automatically. Search limits are 20 requests per connection per rolling hour and 300 requests per service per UTC day. Results are best-effort and depend on public search-provider availability.
 
 An owner may optionally configure `SERPAPI_API_KEY` in Render Environment to use structured Google organic results through SerpApi. The key must remain server-side. SerpApi usage is governed by the plan attached to that account key; it is not an unlimited free service.
 
