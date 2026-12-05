@@ -1713,6 +1713,133 @@ def _check_link_prospect_search_limit(request):
         raise HTTPException(429, 'The shared daily prospect-search limit has been reached.')
     _LINK_PROSPECT_SEARCH_CALLS.append({'ts': current, 'ip': ip})
 
+
+_DIRECT_BACKLINK_CATEGORIES = {
+    'all': ('Relevant link opportunities', '("guest post" OR "resource page" OR "business directory" OR "partner directory")'),
+    'guest': ('Guest articles and editorial contributions', '("write for us" OR "guest post" OR "submit an article" OR "contributor guidelines")'),
+    'resource': ('Resource pages', '("recommended resources" OR "useful links" OR "resource page")'),
+    'directory': ('Business and industry directories', '("business directory" OR "submit a listing" OR "add your company")'),
+    'profile': ('Professional and member profiles', '("professional profile" OR "member directory" OR "organization directory")'),
+    'community': ('Relevant communities and forums', '("industry community" OR "professional forum" OR "community resources")'),
+    'association': ('Industry associations', '("industry association" OR "professional association" OR "member directory")'),
+    'partner': ('Partner and supplier directories', '("partner directory" OR "become a partner" OR "supplier directory")'),
+    'roundup': ('Expert roundups and contributor pages', '("expert roundup" OR "industry experts" OR "expert contributors")')
+}
+
+def _backlink_topic_from_url(website_url, domain):
+    """Infer the site topic from its title and H1s; fall back to its domain."""
+    try:
+        req = Request(website_url, headers={
+            'User-Agent': 'SEO-Master-Pro-Prospector/1.0 (+website-topic detection)',
+            'Accept': 'text/html,application/xhtml+xml'
+        })
+        try:
+            response = SAFE_OPENER.open(req, timeout=7)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            if 'html' not in response.headers.get('Content-Type', '').lower():
+                return domain.replace('.', ' ')
+            raw = response.read(400000)
+        parser = PageParser()
+        parser.feed(raw.decode('utf-8', 'replace'))
+        parser.close()
+        title = ' '.join(' '.join(parser.title_parts).split()).strip()
+        h1s = [' '.join(item.split()) for item in parser.headings[1][:2]]
+        description = str(parser.meta.get('description') or '').strip()
+        topic = re.sub(r'\s+', ' ', ' '.join([title] + h1s + ([description] if description else []))).strip()
+        if topic:
+            return topic[:240]
+    except Exception:
+        pass
+    return domain.replace('.', ' ')
+
+@app.get('/api/backlink-prospects/direct')
+def direct_backlink_prospects(url: str, category: str, country: str,
+                              request: FastAPIRequest, topic: str = ''):
+    if category not in _DIRECT_BACKLINK_CATEGORIES:
+        raise HTTPException(400, 'Choose a valid backlink type.')
+    allowed_countries = {
+        'India', 'United States', 'United Kingdom', 'Canada',
+        'Australia', 'Germany', 'Singapore', 'United Arab Emirates', 'Any'
+    }
+    if country not in allowed_countries:
+        raise HTTPException(400, 'Choose a supported target country.')
+    try:
+        website_url, target_domain = _link_campaign_url(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    _check_link_prospect_search_limit(request)
+
+    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
+    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
+    if not login or not password:
+        raise HTTPException(
+            503,
+            'Live backlink website discovery is not connected. Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render → seo-master-pro → Environment, then redeploy. Each live Google search may incur a provider charge.'
+        )
+
+    detected_topic = str(topic or '').strip()[:180]
+    if not detected_topic:
+        detected_topic = _backlink_topic_from_url(website_url, target_domain)
+    opportunity_type, search_operators = _DIRECT_BACKLINK_CATEGORIES[category]
+    market = '' if country == 'Any' else country
+    keyword = ('"' + detected_topic + '" ' + search_operators + ' ' + market).strip()[:700]
+
+    search_result, provider_cost = _dataforseo_request(
+        '/v3/serp/google/organic/live/advanced',
+        [{
+            'keyword': keyword,
+            'location_name': 'India' if country == 'Any' else country,
+            'language_code': 'en',
+            'depth': 10
+        }]
+    )
+    organic_items = search_result.get('items') or []
+    if not isinstance(organic_items, list):
+        organic_items = []
+
+    prospects, seen_domains = [], set()
+    for item in organic_items:
+        if not isinstance(item, dict) or item.get('type') != 'organic':
+            continue
+        candidate = str(item.get('url') or '').strip()
+        parsed = urlparse(candidate)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+            continue
+        domain = parsed.hostname.lower().rstrip('.')
+        if domain == target_domain or domain.endswith('.' + target_domain) or domain in seen_domains:
+            continue
+        seen_domains.add(domain)
+        prospects.append({
+            'title': str(item.get('title') or domain)[:300],
+            'url': parsed._replace(fragment='').geturl(),
+            'domain': domain,
+            'description': str(item.get('description') or '')[:1200],
+            'backlink_type': opportunity_type,
+            'source': 'Google organic search result',
+            'placement_verified': False
+        })
+        if len(prospects) >= 10:
+            break
+
+    return {
+        'ok': True,
+        'target_website': website_url,
+        'target_domain': target_domain,
+        'topic_detected': detected_topic,
+        'category': category,
+        'backlink_type': opportunity_type,
+        'country': country,
+        'query': keyword,
+        'provider': 'DataForSEO Google Organic SERP',
+        'provider_cost_usd': round(float(provider_cost or 0), 6),
+        'results_count': len(prospects),
+        'results': prospects,
+        'notice': 'These are websites discovered in relevant Google searches. They are potential places to review, not confirmed backlink opportunities or published backlinks. Check each site’s rules and relevance before submitting or contacting it.'
+    }
+
+
 @app.get('/api/backlink-prospects/search')
 def search_backlink_prospects(campaign_id: int, category: str = 'all',
                               request: FastAPIRequest = None):
