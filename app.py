@@ -241,7 +241,7 @@ class SafeRedirectHandler(__import__('urllib.request').request.HTTPRedirectHandl
 
 SAFE_OPENER = __import__('urllib.request').request.build_opener(SafeRedirectHandler)
 
-def _safe_read_url(url, max_bytes=500000, accept='*/*'):
+def _safe_read_url(url, max_bytes=500000, accept='*/*', timeout=8):
     """Read a public auxiliary resource without following unsafe redirects."""
     parsed = urlparse(url)
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
@@ -253,7 +253,7 @@ def _safe_read_url(url, max_bytes=500000, accept='*/*'):
             'Accept': accept
         })
         try:
-            response = SAFE_OPENER.open(req, timeout=8)
+            response = SAFE_OPENER.open(req, timeout=timeout)
         except HTTPError as exc:
             response = exc
         with response:
@@ -265,6 +265,7 @@ def _safe_read_url(url, max_bytes=500000, accept='*/*'):
             'status': status,
             'body': raw.decode('utf-8', 'replace'),
             'content_type': content_type,
+            'x_robots_tag': response.headers.get('X-Robots-Tag', '') or '',
             'url': final_url,
             'error': None
         }
@@ -1195,6 +1196,150 @@ def _backlink_approval(value):
     if any(term in text for term in ('pending', 'submitted', 'awaiting', 'in review', 'to review', 'review')):
         return 'Pending'
     return 'Unclear: ' + str(value).strip()[:60]
+
+
+class BacklinkLivePageParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links, self.current_link = [], None
+        self.title_parts, self.in_title = [], False
+        self.meta_robots, self.text_parts = '', []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = {str(k).lower(): (v if v is not None else '') for k, v in attrs}
+        if tag.lower() == 'title': self.in_title = True
+        if tag.lower() == 'meta' and str(attrs.get('name') or '').lower() in ('robots', 'googlebot'):
+            self.meta_robots += ' ' + str(attrs.get('content') or '')
+        if tag.lower() == 'a' and attrs.get('href'):
+            self.current_link = {'href': str(attrs['href']).strip(),
+                                 'rel': str(attrs.get('rel') or '').strip().lower(),
+                                 'text': []}
+
+    def handle_endtag(self, tag):
+        if tag.lower() == 'title': self.in_title = False
+        if tag.lower() == 'a' and self.current_link is not None:
+            self.current_link['text'] = ' '.join(self.current_link['text']).strip()
+            self.links.append(self.current_link)
+            self.current_link = None
+
+    def handle_data(self, data):
+        value = ' '.join(str(data or '').split())
+        if not value: return
+        if self.in_title: self.title_parts.append(value)
+        if self.current_link is not None: self.current_link['text'].append(value)
+        self.text_parts.append(value)
+
+def _verify_backlink_source(item, target_domain):
+    source_url = clean_http_url(str(item.get('source_url') or ''))
+    if not source_url:
+        return {'placement_status':'Invalid source URL','source_http_status':None,
+                'risk_level':'Insufficient data','risk_reason':'No valid source page URL was supplied.'}
+    fetched = _safe_read_url(source_url, max_bytes=450000,
+                             accept='text/html,application/xhtml+xml,*/*', timeout=4)
+    status, content_type = fetched.get('status'), str(fetched.get('content_type') or '').lower()
+    base = {'source_http_status':status,'checked_url':fetched.get('url') or source_url,
+            'page_title':'','detected_anchor':'','detected_link_rel':'',
+            'outbound_link_count':0,'page_noindex':None,'placement_status':'Could not verify',
+            'live_target_url':''}
+    if status is None:
+        base.update({'verification_note':str(fetched.get('error') or 'Source page did not respond')[:180],
+                     'risk_level':'Insufficient data',
+                     'risk_reason':'The source page could not be fetched; this is not evidence that it is spam.'})
+        return base
+    if status < 200 or status >= 300:
+        base.update({'placement_status':'Source page unavailable',
+                     'verification_note':'Source page returned HTTP '+str(status),
+                     'risk_level':'Review',
+                     'risk_reason':'The referring page did not return a successful HTTP response. Check whether the backlink was removed or the page moved.'})
+        return base
+    if 'html' not in content_type:
+        base.update({'placement_status':'Not an HTML page',
+                     'verification_note':'Content-Type: '+(content_type or 'not provided'),
+                     'risk_level':'Review',
+                     'risk_reason':'The source URL does not currently return an HTML page.'})
+        return base
+    parser = BacklinkLivePageParser()
+    try:
+        parser.feed(fetched.get('body') or '')
+        parser.close()
+    except Exception:
+        pass
+    title = ' '.join(parser.title_parts).strip()[:240]
+    page_text = ' '.join(parser.text_parts).lower()
+    all_text = (source_url+' '+title+' '+page_text[:100000]).lower()
+    robots = (parser.meta_robots+' '+str(fetched.get('x_robots_tag') or '')).lower()
+    noindex = bool(re.search(r'\b(noindex|none)\b', robots))
+    matching = []
+    for link in parser.links:
+        absolute = urljoin(fetched.get('url') or source_url, link.get('href') or '')
+        host = host_of(absolute)
+        if host == target_domain or host.endswith('.'+target_domain):
+            matching.append({'url':absolute,'anchor':link.get('text') or '', 'rel':link.get('rel') or ''})
+    base.update({'page_title':title,'outbound_link_count':len(parser.links),'page_noindex':noindex})
+    if matching:
+        chosen = next((x for x in matching if x['anchor']), matching[0])
+        rels = set(chosen['rel'].split())
+        rel = 'nofollow' if 'nofollow' in rels else ('sponsored' if 'sponsored' in rels else ('ugc' if 'ugc' in rels else 'dofollow (observed)'))
+        base.update({'placement_status':'Backlink found live','live_target_url':chosen['url'],
+                     'detected_anchor':chosen['anchor'],'detected_link_rel':rel,
+                     'verification_note':str(len(matching))+' link(s) to the target domain found in returned HTML'})
+    else:
+        base.update({'placement_status':'Target link not found',
+                     'verification_note':'No target-domain link found in returned HTML. JavaScript-rendered links may not be visible to this check.'})
+    risk_score = item.get('spam_score')
+    reasons = []
+    if risk_score is not None:
+        risk_score = max(0,min(100,int(risk_score)))
+        reasons.append('Uploaded spam/toxicity score: '+str(risk_score))
+    else:
+        risk_score = 0
+        risky = set(re.findall(r'\b(casino|gambling|poker|sports betting|adult|porn|xxx|viagra|levitra|payday loan|essay writing)\b',all_text))
+        if risky:
+            risk_score += min(75,35*len(risky))
+            reasons.append('Suspicious commercial or adult/gambling terms appear on the source page')
+        if len(parser.links) >= 120:
+            risk_score += 25
+            reasons.append('Source page has an unusually large number of outgoing links ('+str(len(parser.links))+')')
+        anchor = (next((x['anchor'] for x in matching if x['anchor']),'') if matching else str(item.get('anchor_text') or '')).lower()
+        if re.search(r'\b(cheap|buy now|casino|betting|payday|viagra|best price)\b',anchor):
+            risk_score += 15
+            reasons.append('Commercially aggressive anchor text')
+        risk_score = min(100,risk_score)
+    if noindex: reasons.append('Source page has a noindex directive; this affects SEO value but is not proof of spam')
+    if not matching: reasons.append('The target backlink was not found in the returned source-page HTML')
+    level = 'High risk' if risk_score >= 60 else ('Review' if risk_score >= 25 or not matching or noindex else 'No clear red flag')
+    reason = '; '.join(reasons) if reasons else 'Live source page returned the target link and no strong spam signal was detected. This is not a guarantee of link quality.'
+    base.update({'risk_level':level,'risk_score':risk_score,'risk_reason':reason})
+    if not item.get('anchor_text') and base.get('detected_anchor'):
+        base['anchor_text'] = base['detected_anchor']
+    if (not item.get('link_type') or item.get('link_type')=='Not provided') and base.get('detected_link_rel'):
+        base['link_type'] = base['detected_link_rel']
+    return base
+
+@app.post('/api/backlinks/verify-upload')
+def verify_uploaded_backlinks(data: dict):
+    try:
+        target_domain = normalize_site_domain(data.get('target_site') or '')
+    except ValueError as exc:
+        raise HTTPException(400,'Enter the target website URL before checking source pages: '+str(exc))
+    rows = data.get('rows')
+    if not isinstance(rows,list) or not rows: raise HTTPException(400,'No backlink rows were provided.')
+    if len(rows)>60: raise HTTPException(400,'Verify a maximum of 60 source pages per batch.')
+    checked=[]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        futures=[pool.submit(_verify_backlink_source,row if isinstance(row,dict) else {},target_domain) for row in rows]
+        for index,future in enumerate(futures):
+            try: checked.append({'index':index,**future.result(timeout=35)})
+            except Exception as exc:
+                checked.append({'index':index,'placement_status':'Could not verify','source_http_status':None,
+                                'verification_note':str(exc)[:180],'risk_level':'Insufficient data',
+                                'risk_score':None,'risk_reason':'The source page could not be checked.'})
+    return {'ok':True,'target_site':target_domain,'checked_count':len(checked),
+            'live_count':sum(x.get('placement_status')=='Backlink found live' for x in checked),
+            'missing_count':sum(x.get('placement_status')=='Target link not found' for x in checked),
+            'unavailable_count':sum(x.get('placement_status') in ('Source page unavailable','Could not verify','Not an HTML page') for x in checked),
+            'rows':checked}
+
 
 @app.post('/api/backlinks/analyze-upload')
 async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(...)):
