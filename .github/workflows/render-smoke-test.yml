@@ -53,11 +53,31 @@ jobs:
           echo "Provider status: HTTP ${PROVIDER_CODE:-000}"
           echo "Provider body: ${PROVIDER_BODY:0:1200}"
 
+          echo ""
+          echo "---- Free backlink prospect search check (no paid provider) ----"
+          SEARCH_CODE=$(curl -L -sS --max-time 30 -G -o /tmp/prospect-search.json -w "%{http_code}" \
+            --data-urlencode "url=https://example.com" \
+            --data-urlencode "category=all" \
+            --data-urlencode "country=India" \
+            --data-urlencode "topic=interior design" \
+            "$BASE/api/backlink-prospects/direct" 2>/tmp/curl.err)
+          SEARCH_BODY=$(cat /tmp/prospect-search.json 2>/dev/null)
+          echo "Prospect search: HTTP ${SEARCH_CODE:-000}"
+          echo "Prospect response: ${SEARCH_BODY:0:1500}"
+          SEARCH_OK=0
+          if [ "$SEARCH_CODE" = "200" ] && echo "$SEARCH_BODY" | grep -q '"ok"[[:space:]]*:[[:space:]]*true' && echo "$SEARCH_BODY" | grep -q '"provider"'; then
+            SEARCH_OK=1
+          fi
+
           if [ "$HEALTH_OK" -ne 1 ]; then
             echo "ERROR: Render health route did not return HTTP 200 with ok=true."
             exit 1
           fi
           if [ "$PROVIDERS_OK" -ne 1 ]; then
             echo "ERROR: Free-first provider status route did not confirm that paid DataForSEO requests are disabled."
+            exit 1
+          fi
+          if [ "$SEARCH_OK" -ne 1 ]; then
+            echo "ERROR: Free backlink prospect search did not return a valid result payload."
             exit 1
           fi
