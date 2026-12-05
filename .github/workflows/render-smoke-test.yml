@@ -17,7 +17,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          BASE="https://seo-master-pro-4ig.onrender.com"
+          BASE="https://seo-master-pro-4iig.onrender.com"
           echo "Testing Render service: $BASE"
           HEALTH_OK=0
           for attempt in $(seq 1 5); do
