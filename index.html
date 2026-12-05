@@ -251,7 +251,8 @@
 <div class="card" style="margin-top:15px">
  <div class="paneltitle">6. Create a backlink article draft on your authorized WordPress site</div>
  <div class="sub">This publishes a private draft to a WordPress site you own or have explicit permission to use. It does not publish to third-party sites without authorization.</div>
- <div class="notice">Admin setup required: configure WP_PUBLISH_SITE_URL, WP_PUBLISH_USERNAME and WP_PUBLISH_APP_PASSWORD in Render Environment. Use a dedicated WordPress Application Password over HTTPS. Never paste your WordPress password into this page or chat.</div>
+ <div class="notice">Admin setup required: configure WP_PUBLISH_SITE_URL, WP_PUBLISH_USERNAME, WP_PUBLISH_APP_PASSWORD and WP_PUBLISH_API_KEY in Render Environment. Use a dedicated WordPress Application Password and a separate strong publisher key. Never use your main WordPress password.</div>
+ <div class="formrow"><input id="wp-publish-api-key" class="field grow" type="password" autocomplete="off" placeholder="Publisher access key (from Render Environment)"></div>
  <div class="formrow">
   <input id="wp-draft-title" class="field grow" maxlength="180" placeholder="Article title">
  </div>
@@ -662,8 +663,10 @@ async function createWordPressDraft(){
  const button=document.getElementById('wp-draft-submit');
  button.disabled=true;button.textContent='Creating draft…';result.classList.add('hidden');
  try{
+  const publisherKey=document.getElementById('wp-publish-api-key').value.trim();
+  if(!publisherKey)throw Error('Enter the publisher access key configured in Render Environment.');
   const response=await fetch('/api/backlink-campaigns/'+activeLinkCampaignId+'/wordpress-draft',{
-   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+   method:'POST',headers:{'Content-Type':'application/json','X-Publisher-Key':publisherKey},body:JSON.stringify(payload)
   });
   const data=await response.json();if(!response.ok)throw Error(data.detail||'Could not create the WordPress draft.');
   status.textContent='WordPress draft created successfully. No public post has been published.';
