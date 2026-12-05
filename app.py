@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from html.parser import HTMLParser
 import json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
+import xml.etree.ElementTree as ET
 from datetime import datetime, date, timezone
 from pathlib import Path
 
@@ -1664,6 +1665,59 @@ class DuckDuckGoResultsParser(HTMLParser):
         self._finish_result()
 
 
+
+class DuckDuckGoLiteResultsParser(HTMLParser):
+    """Read the DuckDuckGo Lite result table (result-link anchors)."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.results = []
+        self.current = None
+        self.capturing_title = False
+        self.capturing_snippet = False
+
+    def _finish_result(self):
+        if self.current:
+            title = ' '.join(str(self.current.get('title') or '').split()).strip()
+            href = str(self.current.get('url') or '').strip()
+            if title and title.lower() != 'more info' and href:
+                self.current['title'] = title
+                self.results.append(self.current)
+        self.current = None
+        self.capturing_title = False
+        self.capturing_snippet = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = {str(k).lower(): (v if v is not None else '') for k, v in attrs}
+        classes = set(str(attrs.get('class') or '').split())
+        if tag.lower() == 'a' and 'result-link' in classes:
+            self._finish_result()
+            self.current = {
+                'url': str(attrs.get('href') or '').strip(),
+                'title': '',
+                'snippet': '',
+                'type': 'organic'
+            }
+            self.capturing_title = True
+        elif tag.lower() == 'td' and 'result-snippet' in classes and self.current is not None:
+            self.capturing_snippet = True
+
+    def handle_endtag(self, tag):
+        if tag.lower() == 'a' and self.capturing_title:
+            self.capturing_title = False
+        elif tag.lower() == 'td' and self.capturing_snippet:
+            self.capturing_snippet = False
+
+    def handle_data(self, data):
+        if self.current is not None and self.capturing_title:
+            self.current['title'] += data
+        elif self.current is not None and self.capturing_snippet:
+            self.current['snippet'] += data
+
+    def close(self):
+        super().close()
+        self._finish_result()
+
+
 _SEARCH_COUNTRY_CODES = {
     'India': 'in', 'United States': 'us', 'United Kingdom': 'uk',
     'Canada': 'ca', 'Australia': 'au', 'Germany': 'de',
@@ -1691,6 +1745,8 @@ def _normalize_search_result_url(value: str) -> str:
             host = (parsed.hostname or '').lower().rstrip('.')
     if parsed.scheme not in ('http', 'https') or not host:
         return ''
+    if host == 'duckduckgo.com' or host.endswith('.duckduckgo.com'):
+        return ''
     if host in {'localhost', 'localhost.localdomain'} or host.endswith('.localhost'):
         return ''
     try:
@@ -1703,28 +1759,9 @@ def _normalize_search_result_url(value: str) -> str:
     return parsed._replace(fragment='').geturl()
 
 
-def _duckduckgo_search(query: str, country: str, limit: int = 10):
-    params = {'q': str(query or '')[:700], 'kl': _DDG_REGIONS.get(country, 'wt-wt')}
-    request = Request(
-        'https://html.duckduckgo.com/html/?' + urlencode(params),
-        headers={
-            'User-Agent': 'Mozilla/5.0 (compatible; SEO-Master-Pro/1.0)',
-            'Accept': 'text/html,application/xhtml+xml',
-            'Accept-Language': 'en-US,en;q=0.9'
-        }
-    )
-    try:
-        with urlopen(request, timeout=14) as response:
-            raw = response.read(2_000_000).decode('utf-8', 'replace')
-    except HTTPError as exc:
-        raise HTTPException(502, f'Free web search provider returned HTTP {exc.code}. Try again later.')
-    except (URLError, TimeoutError, socket.timeout):
-        raise HTTPException(502, 'The free web search provider is temporarily unavailable. Try again later.')
-    parser = DuckDuckGoResultsParser()
-    parser.feed(raw)
-    parser.close()
+def _duckduckgo_search(def _results_from_parser(parsed_items, limit: int = 10):
     results, seen = [], set()
-    for item in parser.results:
+    for item in parsed_items:
         url = _normalize_search_result_url(item.get('url'))
         if not url or url in seen:
             continue
@@ -1741,8 +1778,96 @@ def _duckduckgo_search(query: str, country: str, limit: int = 10):
     return results
 
 
-def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
-    """Use optional SerpApi when explicitly configured; otherwise use free public DuckDuckGo results."""
+def _duckduckgo_search(query: str, country: str, limit: int = 10):
+    """Try both public DuckDuckGo HTML formats; challenged pages are not reported as empty results."""
+    region = _DDG_REGIONS.get(country, 'wt-wt')
+    user_agent = (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    )
+    # First try the regular static HTML endpoint.
+    html_request = Request(
+        'https://html.duckduckgo.com/html/?' + urlencode({'q': str(query or '')[:700], 'kl': region}),
+        headers={
+            'User-Agent': user_agent,
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9'
+        }
+    )
+    try:
+        with urlopen(html_request, timeout=14) as response:
+            raw = response.read(2_000_000).decode('utf-8', 'replace')
+        parser = DuckDuckGoResultsParser()
+        parser.feed(raw)
+        parser.close()
+        results = _results_from_parser(parser.results, limit)
+        if results:
+            return results
+    except (HTTPError, URLError, TimeoutError, socket.timeout):
+        pass
+
+    # Then try the Lite endpoint, which uses a simpler result-link table.
+    lite_request = Request(
+        'https://lite.duckduckgo.com/lite/',
+        data=urlencode({'q': str(query or '')[:700], 'kl': region}).encode('utf-8'),
+        headers={
+            'User-Agent': user_agent,
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        method='POST'
+    )
+    try:
+        with urlopen(lite_request, timeout=14) as response:
+            raw = response.read(2_000_000).decode('utf-8', 'replace')
+        parser = DuckDuckGoLiteResultsParser()
+        parser.feed(raw)
+        parser.close()
+        return _results_from_parser(parser.results, limit)
+    except (HTTPError, URLError, TimeoutError, socket.timeout):
+        return []
+
+
+def _bing_rss_search(query: str, limit: int = 10):
+    """Public Bing RSS feed fallback; no paid Bing Search API is used."""
+    request = Request(
+        'https://www.bing.com/search?' + urlencode({'format': 'rss', 'q': str(query or '')[:700]}),
+        headers={
+            'User-Agent': (
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+            ),
+            'Accept': 'application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8'
+        }
+    )
+    try:
+        with urlopen(request, timeout=14) as response:
+            raw = response.read(2_000_000)
+        root = ET.fromstring(raw)
+    except (HTTPError, URLError, TimeoutError, socket.timeout, ET.ParseError):
+        return []
+    results = []
+    for item in root.findall('.//item'):
+        title = item.findtext('title') or ''
+        link = item.findtext('link') or ''
+        description = item.findtext('description') or ''
+        url = _normalize_search_result_url(link)
+        if not url:
+            continue
+        results.append({
+            'title': str(title)[:300],
+            'url': url,
+            'description': str(description)[:1200],
+            'type': 'organic'
+        })
+        if len(results) >= max(1, min(limit, 10)):
+            break
+    return results
+
+
+def _search_organic_web(def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
+    """Use an optional SerpApi key first; otherwise use free keyless public search."""
     api_key = (os.environ.get('SERPAPI_API_KEY') or '').strip()
     serp_error = None
     if api_key:
@@ -1759,7 +1884,7 @@ def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
             with urlopen(request, timeout=18) as response:
                 payload = json.loads(response.read(3_000_000).decode('utf-8'))
             if isinstance(payload, dict) and payload.get('error'):
-                serp_error = 'Optional SerpApi returned an error; switched to the free search fallback.'
+                serp_error = 'Optional SerpApi returned an error; switched to free public search.'
             else:
                 results, seen = [], set()
                 for item in (payload.get('organic_results') or []):
@@ -1777,23 +1902,36 @@ def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
                     })
                     if len(results) >= max(1, min(limit, 10)):
                         break
-                return results, 'SerpApi Google Search', 'SerpApi usage depends on the plan attached to the API key. This app does not submit DataForSEO requests.'
+                if results:
+                    return results, 'SerpApi Google Search', 'SerpApi usage depends on the plan attached to the API key. No DataForSEO request is made.'
+                serp_error = 'Optional SerpApi returned no organic results; switched to free public search.'
         except (HTTPError, URLError, TimeoutError, socket.timeout, json.JSONDecodeError, UnicodeDecodeError):
-            serp_error = 'Optional SerpApi could not be reached; switched to the free search fallback.'
+            serp_error = 'Optional SerpApi could not be reached; switched to free public search.'
 
     results = _duckduckgo_search(query, country, limit)
-    note = 'Free public DuckDuckGo web results. Results are best-effort and may vary by location or provider availability. No DataForSEO request is made.'
-    if serp_error:
-        note = serp_error + ' ' + note
-    return results, 'DuckDuckGo public HTML search (free)', note
+    if results:
+        note = 'Free public DuckDuckGo HTML/Lite search. Results are best-effort and subject to provider availability. No DataForSEO request is made.'
+        if serp_error:
+            note = serp_error + ' ' + note
+        return results, 'DuckDuckGo HTML/Lite search (free)', note
 
+    results = _bing_rss_search(query, limit)
+    if results:
+        note = 'Free public Bing RSS search fallback. This is not a paid Bing Search API. No DataForSEO request is made.'
+        if serp_error:
+            note = serp_error + ' ' + note
+        return results, 'Bing public RSS search (free)', note
+
+    detail = 'DuckDuckGo HTML, DuckDuckGo Lite and Bing public RSS returned no usable search results. Please retry later.'
+    if serp_error:
+        detail = serp_error + ' ' + detail
+    raise HTTPException(502, detail)
 
 
 # Free-first web prospect discovery uses DuckDuckGo by default; SerpApi is optional.
 
 
-# Free-first public web prospect discovery is rate-limited
-# because each Google SERP lookup may incur a provider charge.
+# Free-first public web prospect discovery is rate-limited to prevent abuse.
 _LINK_PROSPECT_SEARCH_CALLS = []
 _LINK_PROSPECT_SEARCH_PER_IP_PER_HOUR = 3
 _LINK_PROSPECT_SEARCH_GLOBAL_PER_DAY = 20
@@ -1928,7 +2066,7 @@ def direct_backlink_prospects(url: str, category: str, country: str,
         'topic_detected': detected_topic, 'category': category,
         'backlink_type': opportunity_type, 'country': country, 'query': keyword,
         'provider': provider,
-        'provider_cost_usd': 0.0 if provider.startswith('DuckDuckGo') else None,
+        'provider_cost_usd': 0.0 if provider.startswith(('DuckDuckGo', 'Bing public RSS')) else None,
         'provider_cost_note': provider_note,
         'results_count': len(prospects), 'results': prospects,
         'notice': 'These are websites discovered in public web search. They are potential places to review, not confirmed backlink opportunities or published backlinks. Check each site’s rules and relevance before submitting or contacting it.'
@@ -2003,7 +2141,8 @@ def provider_status():
             'note': 'Phrase ideas only; not search-volume, CPC or difficulty metrics.'
         },
         'web_search': {
-            'default_provider': 'DuckDuckGo public HTML search (free)',
+            'default_provider': 'DuckDuckGo HTML/Lite public search (free)',
+            'fallback_provider': 'Bing public RSS search (free)',
             'optional_provider': 'SerpApi Google Search',
             'serpapi_configured': bool((os.environ.get('SERPAPI_API_KEY') or '').strip()),
             'note': 'SerpApi usage is controlled by the plan attached to the owner-provided key.'
