@@ -8,23 +8,23 @@ FastAPI serves the frontend at `/` and JSON APIs under `/api`.
 - Health check: `GET /api/health`
 - Render Blueprint: `render.yaml`
 
-## URL-only backlink checker
+## URL-only backlink lookup
 
 `GET /api/backlinks/lookup?url=example.com&limit=100`
 
-- Accepts a domain, host or full URL.
-- No API key or ownership verification is required.
-- Returns OpenPageScore, Common Crawl PageRank Score, Crawl Priority, referring-domain count and a list of referring domains.
-- Results are read from the free OpenPageScore API and cached by SEO Master Pro for six hours.
+No API key, CSV upload or site ownership verification is required. The response includes:
+- `referring_domains_12_months`: distinct referring domains over the last four Common Crawl releases (~12 months).
+- `referring_domains_latest_release`: distinct referring domains in the newest release.
+- `referring_domains`: rows containing the referring domain, scores and `last_seen` release.
+- `daily_counts_available=false`, `new_backlinks_today=null`, `individual_backlinks_total=null`.
 
-### Source limitations
+### Important limits
 
-OpenPageScore's graph is built from Common Crawl and refreshed quarterly. Its links endpoint returns domain-to-domain connections, not source-page URLs, target-page URLs or anchor text. It is a partial open-web sample and will generally show fewer referring domains than commercial crawlers. OpenPageScore is not Google's PageRank and its OpenPageScore is not Ahrefs Domain Rating.
+OpenPageScore's graph is domain-level. One row means at least one connection between two domains; it is not a count of page-level hyperlinks. The source does not supply individual referring-page URLs, anchor text, a count of all individual backlinks, or daily link-created dates. The graph is refreshed quarterly from Common Crawl and is a sample of the web, not a complete commercial index. “Not available” means the source does not supply the metric, not zero.
 
-Source documentation:
+Sources:
 - https://openpagescore.com/api
 - https://openpagescore.com/methodology
-- https://openpagescore.com/terms
 
 ## Other features
 
@@ -35,7 +35,7 @@ Source documentation:
 - CSV export of keyword research from the browser.
 - Google Trends exploration links.
 
-Monthly search volume, CPC and true keyword difficulty require an authorized keyword-data provider. The free autocomplete endpoint does not provide those metrics.
+Monthly search volume, CPC and true keyword difficulty require an authorized keyword-data provider.
 
 ## Free hosting caveat
 
