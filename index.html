@@ -8,35 +8,35 @@
 <section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Check the visible HTML signals of a public webpage.</div></div></div><div class="card"><div class="paneltitle">Audit a website page</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="competitor" class="page hidden"><div class="pagehead"><div><div class="eyebrow">COMPETITIVE INTELLIGENCE</div><div class="h1">Competitor Research</div><div class="sub">Inspect a competitor URL and review its on-page SEO signals.</div></div></div><div class="card"><div class="paneltitle">Analyze competitor page</div><div class="formrow"><input id="compurl" class="field grow" placeholder="https://competitor.com/page"><button class="btn" onclick="runCompetitor()">Analyze competitor</button></div><div class="status" id="compstatus"></div></div><div id="compresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="backlinks" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">LINK PROFILE MONITOR</div><div class="h1">Backlink Tracker</div><div class="sub">Monitor backlinks for a website verified in your Bing Webmaster Tools account.</div></div><button class="btn secondary" onclick="loadBacklinks()">↻ Refresh</button></div>
+<div class="pagehead"><div><div class="eyebrow">LINK PROFILE MONITOR</div><div class="h1">Backlink Tracker</div><div class="sub">Track total backlinks, referring domains, newly detected links and crawl dates from backlink reports.</div></div><button class="btn secondary" onclick="loadBacklinks()">↻ Refresh</button></div>
 <div class="card">
-<div class="paneltitle">Scan your website</div>
-<div class="sub">Enter your verified website URL and Bing Webmaster Tools API key to retrieve backlink data directly.</div>
-<div class="formrow"><input id="backlinksite" class="field grow" placeholder="https://example.com"><input id="backlinkapikey" class="field grow" type="password" autocomplete="off" placeholder="Bing Webmaster Tools API key"></div>
-<div class="upload-row"><button class="btn" onclick="scanBingBacklinks()">Scan backlinks</button><label class="backlink-meta"><input id="backlinkremember" type="checkbox"> Remember API key in this browser</label></div>
+<div class="paneltitle">Import a backlink report</div>
+<div class="sub">Enter the website you want to monitor and upload a page-level CSV export.</div>
+<div class="formrow"><input id="backlinksite" class="field grow" placeholder="example.com or https://example.com"><input id="backlinkfile" class="file-field" type="file" accept=".csv,text/csv"></div>
+<div class="upload-row"><button class="btn" onclick="uploadBacklinks()">Upload CSV &amp; compare</button><span class="backlink-meta">CSV only · maximum 10 MB · up to 100,000 rows</span></div>
 <div class="status" id="backlinkstatus"></div>
-<div class="backlink-help"><b>Free data source: Bing Webmaster Tools</b><br>1. Open <a href="https://www.bing.com/webmasters/" target="_blank" rel="noopener noreferrer">Bing Webmaster Tools</a> and add/verify your website.<br>2. Open Settings → API Access → Generate API Key.<br>3. Paste the verified website URL and API key above, then scan.<br><br>This scanner can retrieve data only for properties verified in the Bing account that owns the API key; it cannot reveal private competitor backlink data. The key is sent only with the scan request and is not saved in the app database. Tick “Remember API key” only on a device you trust. Bing does not provide the backlink-created or last-crawled date fields through this endpoint, so those dates will be marked unavailable.</div>
+<div class="backlink-help"><b>Free data source: Google Search Console</b><br>Open Search Console → select your website → Links → Export external links → Latest links → Download CSV. Choose that CSV above. For the best tracking history, upload a fresh export regularly (for example, daily). The app compares each upload with the previous one and reports newly detected and no-longer-listed rows. The first upload creates a baseline; it cannot tell you which links were created today. Google’s “Last crawled” date means the linking page was last crawled, not when the backlink was created.</div>
 </div>
 <div id="backlinksummary" class="hidden">
 <div class="backlink-metrics">
-<div class="card"><div class="iconbox">↗</div><div class="metric" id="bl-total">—</div><div class="metriclabel">Bing-reported backlinks</div></div>
-<div class="card"><div class="iconbox">◎</div><div class="metric" id="bl-domains">—</div><div class="metriclabel">Referring domains returned</div></div>
-<div class="card"><div class="iconbox">＋</div><div class="metric" id="bl-new">—</div><div class="metriclabel">Newly observed since prior scan</div></div>
-<div class="card"><div class="iconbox">−</div><div class="metric" id="bl-lost">—</div><div class="metriclabel">No longer listed since prior complete scan</div></div>
+<div class="card"><div class="iconbox">↗</div><div class="metric" id="bl-total">—</div><div class="metriclabel">Backlinks in latest export</div></div>
+<div class="card"><div class="iconbox">◎</div><div class="metric" id="bl-domains">—</div><div class="metriclabel">Referring domains</div></div>
+<div class="card"><div class="iconbox">＋</div><div class="metric" id="bl-new">—</div><div class="metriclabel">New since previous upload</div></div>
+<div class="card"><div class="iconbox">−</div><div class="metric" id="bl-lost">—</div><div class="metriclabel">No longer listed vs previous</div></div>
 </div>
 <div class="backlink-metrics">
-<div class="card"><div class="metric" id="bl-first-today">—</div><div class="metriclabel">Saved scans</div></div>
-<div class="card"><div class="metric" id="bl-first-month">—</div><div class="metriclabel">Latest detail rows returned</div></div>
-<div class="card"><div class="metric" id="bl-crawl-today">—</div><div class="metriclabel">First-seen dates supplied</div></div>
-<div class="card"><div class="metric" id="bl-crawl-month">—</div><div class="metriclabel">Last-crawled dates supplied</div></div>
+<div class="card"><div class="metric" id="bl-first-today">—</div><div class="metriclabel">Newly detected today</div></div>
+<div class="card"><div class="metric" id="bl-first-month">—</div><div class="metriclabel">Newly detected this month</div></div>
+<div class="card"><div class="metric" id="bl-crawl-today">—</div><div class="metriclabel">Last crawled today</div></div>
+<div class="card"><div class="metric" id="bl-crawl-month">—</div><div class="metriclabel">Last crawled this month</div></div>
 </div>
-<div class="card"><div class="paneltitle">Latest backlink records</div><div id="backlinktable" class="tablewrap"><div class="empty">No records yet. Run a scan to begin.</div></div><div class="backlink-meta" id="backlinkcoverage"></div></div>
-<div class="card" style="margin-top:15px"><div class="paneltitle">Scan history</div><div class="history-list" id="backlinkhistory"></div></div>
+<div class="card"><div class="paneltitle">Latest backlink records</div><div id="backlinktable" class="tablewrap"><div class="empty">No records.</div></div><div class="backlink-meta" id="backlinkcoverage"></div></div>
+<div class="card" style="margin-top:15px"><div class="paneltitle">Import history</div><div class="history-list" id="backlinkhistory"></div></div>
 </div>
 </section><section id="saved" class="page hidden"><div class="pagehead"><div><div class="eyebrow">YOUR LIBRARY</div><div class="h1">Saved Research</div><div class="sub">Your saved keyword lists and audit reports, stored in the local database.</div></div><button class="btn secondary" onclick="loadSaved()">Refresh</button></div><div class="card"><div id="savedlist" class="empty">Loading saved research…</div></div></section>
 <section id="trends" class="page hidden"><div class="pagehead"><div><div class="eyebrow">SEARCH INTEREST</div><div class="h1">Trends & Insights</div><div class="sub">Explore search-interest patterns using Google's public Trends interface.</div></div></div><div class="card"><div class="paneltitle">Explore Google Trends</div><div class="sub">Enter a topic to open a Google Trends exploration for your selected market. Trends data is normalized interest over time, not absolute search volume.</div><div class="formrow"><input id="trendq" class="field grow" placeholder="e.g. electric cars"><select id="trendcountry" class="field"><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><button class="btn" onclick="openTrends()">Explore trends ↗</button></div><div class="hint">Google Trends opens in a new tab. This app does not scrape or fabricate trend values.</div></div></section>
 </div><div class="footer">SEO Master Pro · Free-first SEO research workspace · Data sources are labelled transparently</div></main></div><script>
-let keywordData=[],auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',backlinks:'Backlink Tracker',saved:'Saved Research',trends:'Trends & Insights'})[page];if(page==='saved')loadSaved();if(page==='backlinks'){const el=document.getElementById('backlinksite');if(el&&!el.value)el.value=localStorage.getItem('seoMasterProBacklinkSite')||'';const key=document.getElementById('backlinkapikey');if(key)key.value=localStorage.getItem('seoMasterProBingApiKey')||'';const remember=document.getElementById('backlinkremember');if(remember)remember.checked=!!localStorage.getItem('seoMasterProBingApiKey');loadBacklinks();}if(page==='backlinks')loadBacklinks();}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
+let keywordData=[],auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',backlinks:'Backlink Tracker',saved:'Saved Research',trends:'Trends & Insights'})[page];if(page==='saved')loadSaved();if(page==='backlinks'){const el=document.getElementById('backlinksite');if(el&&!el.value)el.value=localStorage.getItem('seoMasterProBacklinkSite')||'';localStorage.removeItem('seoMasterProBingApiKey');loadBacklinks();}}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
 async function searchKeywords(){let q=document.getElementById('keywordq').value.trim();if(!q)return alert('Enter a keyword first.');let s=document.getElementById('kwstatus');s.textContent='Finding live suggestions…';document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Searching…</td></tr>';try{let u='/api/keywords?q='+encodeURIComponent(q)+'&country='+document.getElementById('country').value+'&language='+document.getElementById('language').value+'&limit=100';let r=await fetch(u);let d=await r.json();if(!r.ok)throw Error(d.detail||'Search failed');keywordData=d.keywords;document.getElementById('kwcount').textContent=d.count+' results';document.getElementById('m-key').textContent=d.count;document.getElementById('kwrows').innerHTML=d.keywords.map(x=>`<tr><td><b>${esc(x.keyword)}</b></td><td>${x.words}</td><td><span class="pill">${x.intent}</span></td><td class="muted">Not available</td><td class="muted">Not available</td></tr>`).join('')||'<tr><td colspan="5" class="empty">No suggestions returned. Try another phrase.</td></tr>';s.textContent=d.notice;}catch(e){s.textContent=e.message;document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Search could not be completed.</td></tr>'}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function exportCSV(){if(!keywordData.length)return alert('Search for keywords first.');let rows=[['Keyword','Word count','Intent','Search volume','Difficulty','CPC','Source'],...keywordData.map(x=>[x.keyword,x.words,x.intent,'Not available','Not available','Not available',x.source])];let csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');download(csv,'seo-master-keywords.csv','text/csv')}
 function download(data,name,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}async function saveKeywords(){if(!keywordData.length)return alert('No keyword data to save.');let q=document.getElementById('keywordq').value;let r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'keywords',label:'Keywords: '+q,query:q,keywords:keywordData})});if(r.ok){alert('Keyword research saved.');loadCounts()}}
@@ -46,55 +46,64 @@ function showAudit(d,id){let el=document.getElementById(id);el.classList.remove(
 async function loadSaved(){let el=document.getElementById('savedlist');try{let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length;if(!d.length){el.textContent='No saved research yet. Save a keyword list or audit report to see it here.';return}el.innerHTML='<div class="tablewrap"><table><thead><tr><th>Type</th><th>Report</th><th>Saved</th><th></th></tr></thead><tbody>'+d.map(x=>`<tr><td><span class="pill">${esc(x.kind)}</span></td><td><b>${esc(x.label)}</b></td><td>${esc(x.created_at||'')}</td><td><button class="btn secondary small" onclick="deleteSaved(${x.id})">Delete</button></td></tr>`).join('')+'</tbody></table></div>'}catch(e){el.textContent='Could not load saved reports.'}}async function deleteSaved(id){await fetch('/api/saved/'+id,{method:'DELETE'});loadSaved();loadCounts()}
 function fmtNum(v){return v===null||v===undefined?'—':Number(v).toLocaleString()}
 function localBacklinkDate(){const n=new Date();const day=[n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),String(n.getDate()).padStart(2,'0')].join('-');return {client_date:day,client_month:day.slice(0,7)}}
-async function scanBingBacklinks(){
- const site=document.getElementById('backlinksite').value.trim();
- const apiKey=document.getElementById('backlinkapikey').value.trim();
- const status=document.getElementById('backlinkstatus');
- if(!site)return alert('Enter your verified website URL.');
- if(!apiKey)return alert('Enter your Bing Webmaster Tools API key.');
- const remember=document.getElementById('backlinkremember').checked;
- if(remember){localStorage.setItem('seoMasterProBacklinkSite',site);localStorage.setItem('seoMasterProBingApiKey',apiKey);}
- else{localStorage.setItem('seoMasterProBacklinkSite',site);localStorage.removeItem('seoMasterProBingApiKey');}
- const dates=localBacklinkDate();
- status.textContent='Connecting to Bing Webmaster Tools and scanning backlink data…';
+async function uploadBacklinks(){
+ const site=document.getElementById("backlinksite").value.trim();
+ const file=document.getElementById("backlinkfile").files[0];
+ const status=document.getElementById("backlinkstatus");
+ if(!site)return alert("Enter the website domain you want to track.");
+ if(!file)return alert("Choose a CSV file exported from Search Console or another backlink provider.");
+ const now=new Date();
+ const localDay=[now.getFullYear(),String(now.getMonth()+1).padStart(2,"0"),String(now.getDate()).padStart(2,"0")].join("-");
+ const localMonth=localDay.slice(0,7);
+ const fd=new FormData();
+ fd.append("site",site);fd.append("file",file);fd.append("client_date",localDay);fd.append("client_month",localMonth);
+ status.textContent="Uploading and comparing backlink records…";
  try{
-  const r=await fetch('/api/backlinks/bing/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site_url:site,api_key:apiKey,...dates})});
+  const r=await fetch("/api/backlinks/import",{method:"POST",body:fd});
   const d=await r.json();
-  if(!r.ok)throw Error(d.detail||'Bing backlink scan failed.');
-  document.getElementById('backlinksite').value=d.site||site;
+  if(!r.ok)throw Error(d.detail||"Import failed.");
+  document.getElementById("backlinksite").value=d.site;
+  localStorage.setItem("seoMasterProBacklinkSite",d.site);
+  document.getElementById("backlinkfile").value="";
+  status.textContent=d.is_baseline
+   ? "Baseline saved: "+fmtNum(d.backlinks_in_snapshot)+" unique backlinks. Upload another CSV later to calculate newly detected and no-longer-listed links."
+   : "Imported "+fmtNum(d.backlinks_in_snapshot)+" unique backlinks. "+fmtNum(d.new_since_previous)+" newly detected and "+fmtNum(d.lost_since_previous)+" no longer listed versus the previous upload.";
   await loadBacklinks();
-  status.textContent=d.message||'Bing backlink scan completed.';
- }catch(e){status.textContent=e.message||'Could not complete the backlink scan.';}
+ }catch(e){status.textContent=e.message;}
 }
 async function loadBacklinks(){
- const site=document.getElementById('backlinksite').value.trim();
- const status=document.getElementById('backlinkstatus');
- const wrap=document.getElementById('backlinksummary');
- if(!site){wrap.classList.add('hidden');return;}
+ const site=document.getElementById("backlinksite").value.trim();
+ if(!site)return;
+ const status=document.getElementById("backlinkstatus");
+ if(status&&!status.textContent)status.textContent="Loading backlink history…";
  try{
-  const dates=localBacklinkDate();
-  const r=await fetch('/api/backlinks/summary?site='+encodeURIComponent(site)+'&client_date='+dates.client_date+'&client_month='+dates.client_month);
+  const now=new Date();
+  const localDay=[now.getFullYear(),String(now.getMonth()+1).padStart(2,"0"),String(now.getDate()).padStart(2,"0")].join("-");
+  const localMonth=localDay.slice(0,7);
+  const r=await fetch("/api/backlinks/summary?site="+encodeURIComponent(site)+"&client_date="+localDay+"&client_month="+localMonth);
   const d=await r.json();
-  if(!r.ok)throw Error(d.detail||'Could not load backlink data.');
-  if(!d.has_data){wrap.classList.add('hidden');status.textContent='No scan history yet. Enter your Bing API key and run a scan.';return;}
-  wrap.classList.remove('hidden');
-  const n=x=>x===null||x===undefined?'—':Number(x).toLocaleString();
-  document.getElementById('bl-total').textContent=n(d.total_backlinks);
-  document.getElementById('bl-domains').textContent=n(d.referring_domains);
-  document.getElementById('bl-new').textContent=d.has_comparison?n(d.new_since_previous):'Baseline';
-  document.getElementById('bl-lost').textContent=d.has_comparison?n(d.lost_since_previous):'—';
-  document.getElementById('bl-first-today').textContent=n((d.history||[]).length);
-  document.getElementById('bl-first-month').textContent=n(d.detail_rows);
-  document.getElementById('bl-crawl-today').textContent=n(d.first_seen_coverage);
-  document.getElementById('bl-crawl-month').textContent=n(d.last_crawled_coverage);
-  const completeness=d.details_complete?'Complete detail list':'Partial detail list';
-  document.getElementById('backlinkcoverage').textContent='Latest Bing scan: '+(d.latest_import_at||'date unavailable')+' · '+n(d.detail_rows)+' referring-page details returned · '+completeness+'. The Bing API does not supply link-created or last-crawled dates here.';
-  const lr=await fetch('/api/backlinks/links?site='+encodeURIComponent(site)+'&limit=200');
+  if(!r.ok)throw Error(d.detail||"Could not load backlink data.");
+  const wrap=document.getElementById("backlinksummary");
+  if(!d.has_data){wrap.classList.add("hidden");status.textContent=d.message||"Upload a backlink CSV to begin tracking.";return;}
+  wrap.classList.remove("hidden");
+  document.getElementById("bl-total").textContent=fmtNum(d.total_backlinks);
+  document.getElementById("bl-domains").textContent=fmtNum(d.referring_domains);
+  document.getElementById("bl-new").textContent=d.has_comparison?fmtNum(d.new_since_previous):"Baseline";
+  document.getElementById("bl-lost").textContent=d.has_comparison?fmtNum(d.lost_since_previous):"—";
+  document.getElementById("bl-first-today").textContent=d.has_comparison?fmtNum(d.newly_detected_today):"—";
+  document.getElementById("bl-first-month").textContent=d.has_comparison?fmtNum(d.newly_detected_this_month):"—";
+  document.getElementById("bl-crawl-today").textContent=fmtNum(d.last_crawled_today);
+  document.getElementById("bl-crawl-month").textContent=fmtNum(d.last_crawled_this_month);
+  document.getElementById("backlinkcoverage").textContent="Latest upload: "+d.latest_file+" · "+d.latest_import_at+" · "+fmtNum(d.first_seen_coverage)+" rows with first-seen dates · "+fmtNum(d.last_crawled_coverage)+" rows with crawl dates. Newly detected counts compare successive uploads. Crawl-date fields are shown separately and do not mean the backlink was created on that date.";
+  const lr=await fetch("/api/backlinks/links?site="+encodeURIComponent(site)+"&limit=200");
   const links=await lr.json();
-  document.getElementById('backlinktable').innerHTML=links.length?'<table><thead><tr><th>Referring page</th><th>Referring domain</th><th>Target page</th><th>First seen</th><th>Last crawled</th></tr></thead><tbody>'+links.map(x=>'<tr><td><a href="'+esc(x.source_url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.source_url)+'</a></td><td>'+esc(x.source_domain)+'</td><td><a href="'+esc(x.target_url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.target_url)+'</a></td><td>Not supplied</td><td>Not supplied</td></tr>').join('')+'</tbody></table>':'<div class="empty">No referring-page details were returned by Bing for this scan.</div>';
-  document.getElementById('backlinkhistory').innerHTML=(d.history||[]).map(x=>'<div class="history-item"><div><b>'+(x.is_baseline?'Baseline scan':'Comparison scan')+'</b><div class="backlink-meta">'+esc(x.imported_at||'')+' · '+(x.details_complete?'Complete':'Partial')+'</div></div><div style="text-align:right"><b>'+n(x.unique_rows)+' detail rows</b><div class="backlink-meta">'+(x.is_baseline?'Initial snapshot':'+'+n(x.new_since_previous)+' new · −'+n(x.lost_since_previous)+' no longer listed')+'</div></div></div>').join('')||'<div class="empty">No scans saved yet.</div>';
-  status.textContent='Backlink history loaded from Bing Webmaster Tools.';
- }catch(e){status.textContent=e.message;}
+  const table=document.getElementById("backlinktable");
+  table.innerHTML=links.length
+   ? "<table><thead><tr><th>Referring page</th><th>Referring domain</th><th>Target page</th><th>First seen</th><th>Last crawled</th></tr></thead><tbody>"+links.map(x=>"<tr><td><a href=\""+esc(x.source_url)+"\" target=\"_blank\" rel=\"noopener noreferrer\">"+esc(x.source_url)+"</a></td><td>"+esc(x.source_domain)+"</td><td><a href=\""+esc(x.target_url)+"\" target=\"_blank\" rel=\"noopener noreferrer\">"+esc(x.target_url)+"</a></td><td>"+esc(x.first_seen_date||"Not supplied")+"</td><td>"+esc(x.last_crawled_date||"Not supplied")+"</td></tr>").join("")+"</tbody></table>"
+   : "<div class=\"empty\">No backlink rows in the latest import.</div>";
+  document.getElementById("backlinkhistory").innerHTML=(d.history||[]).map(x=>"<div class=\"history-item\"><div><b>"+esc(x.file_name||"CSV import")+"</b><div class=\"backlink-meta\">"+esc(x.imported_at||"")+"</div></div><div style=\"text-align:right\"><b>"+fmtNum(x.unique_rows)+" links</b><div class=\"backlink-meta\">+"+fmtNum(x.new_since_previous)+" new · −"+fmtNum(x.lost_since_previous)+" missing</div></div></div>").join("")||"<div class=\"empty\">No imports yet.</div>";
+  status.textContent="Backlink data loaded.";
+ }catch(e){if(status)status.textContent=e.message;}
 }
 async function loadCounts(){let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length}function openTrends(){let q=document.getElementById('trendq').value.trim();if(!q)return alert('Enter a topic.');let c=document.getElementById('trendcountry').value;window.open('https://trends.google.com/trends/explore?geo='+c+'&q='+encodeURIComponent(q),'_blank','noopener')}
 loadCounts();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});
