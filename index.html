@@ -11,9 +11,8 @@
 <div class="pagehead"><div><div class="eyebrow">LIVE BACKLINK INTELLIGENCE</div><div class="h1">Backlink Checker</div><div class="sub">Check total live backlinks and daily newly discovered/lost links for any domain or URL.</div></div></div>
 <div class="card">
 <div class="paneltitle">Check any website</div>
-<div class="sub">Enter your private workspace key once, then check a domain, subdomain or page URL.</div>
-<div class="formrow"><input id="backlink-access-key" class="field grow" type="password" autocomplete="current-password" placeholder="Private workspace key"><input id="backlink-url" class="field grow" placeholder="example.com or https://example.com/page" autocomplete="url" onkeydown="if(event.key==='Enter')runBacklinkCheck()"><button id="backlink-check-btn" class="btn" onclick="runBacklinkCheck()">Check backlinks</button></div>
-<div class="backlink-meta"><label><input id="remember-backlink-key" type="checkbox"> Remember workspace key in this browser</label></div>
+<div class="sub">Paste a domain or full website URL. No visitor account, passcode or API key is required.</div>
+<div class="formrow"><input id="backlink-url" class="field grow" placeholder="example.com or https://example.com/page" autocomplete="url" onkeydown="if(event.key==='Enter')runBacklinkCheck()"><button id="backlink-check-btn" class="btn" onclick="runBacklinkCheck()">Check backlinks</button></div>
 <div class="status" id="backlink-status"></div>
 <div class="backlink-help"><b>Data source: DataForSEO live backlink index</b><br>This feature requires DataForSEO API credentials configured securely in Render Environment. API usage is pay-as-you-go; the actual charge for each check is shown with the results. Daily new/lost counts are based on the provider's discovery date in UTC, not proof of the exact date a link was published.</div>
 </div>
@@ -40,7 +39,7 @@
 </section><section id="saved" class="page hidden"><div class="pagehead"><div><div class="eyebrow">YOUR LIBRARY</div><div class="h1">Saved Research</div><div class="sub">Your saved keyword lists and audit reports, stored in the local database.</div></div><button class="btn secondary" onclick="loadSaved()">Refresh</button></div><div class="card"><div id="savedlist" class="empty">Loading saved research…</div></div></section>
 <section id="trends" class="page hidden"><div class="pagehead"><div><div class="eyebrow">SEARCH INTEREST</div><div class="h1">Trends & Insights</div><div class="sub">Explore search-interest patterns using Google's public Trends interface.</div></div></div><div class="card"><div class="paneltitle">Explore Google Trends</div><div class="sub">Enter a topic to open a Google Trends exploration for your selected market. Trends data is normalized interest over time, not absolute search volume.</div><div class="formrow"><input id="trendq" class="field grow" placeholder="e.g. electric cars"><select id="trendcountry" class="field"><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><button class="btn" onclick="openTrends()">Explore trends ↗</button></div><div class="hint">Google Trends opens in a new tab. This app does not scrape or fabricate trend values.</div></div></section>
 </div><div class="footer">SEO Master Pro · Free-first SEO research workspace · Data sources are labelled transparently</div></main></div><script>
-let keywordData=[],auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',backlinks:'Backlink Checker',saved:'Saved Research',trends:'Trends & Insights'})[page];if(page==='saved')loadSaved();if(page==='backlinks'){const el=document.getElementById('backlink-url');if(el&&!el.value)el.value=localStorage.getItem('seoMasterProBacklinkUrl')||'';const key=document.getElementById('backlink-access-key');const remember=document.getElementById('remember-backlink-key');if(key&&localStorage.getItem('seoMasterProBacklinkWorkspaceKey')){key.value=localStorage.getItem('seoMasterProBacklinkWorkspaceKey');if(remember)remember.checked=true;}}}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
+let keywordData=[],auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',backlinks:'Backlink Checker',saved:'Saved Research',trends:'Trends & Insights'})[page];if(page==='saved')loadSaved();if(page==='backlinks'){const el=document.getElementById('backlink-url');if(el&&!el.value)el.value=localStorage.getItem('seoMasterProBacklinkUrl')||'';}}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
 async function searchKeywords(){let q=document.getElementById('keywordq').value.trim();if(!q)return alert('Enter a keyword first.');let s=document.getElementById('kwstatus');s.textContent='Finding live suggestions…';document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Searching…</td></tr>';try{let u='/api/keywords?q='+encodeURIComponent(q)+'&country='+document.getElementById('country').value+'&language='+document.getElementById('language').value+'&limit=100';let r=await fetch(u);let d=await r.json();if(!r.ok)throw Error(d.detail||'Search failed');keywordData=d.keywords;document.getElementById('kwcount').textContent=d.count+' results';document.getElementById('m-key').textContent=d.count;document.getElementById('kwrows').innerHTML=d.keywords.map(x=>`<tr><td><b>${esc(x.keyword)}</b></td><td>${x.words}</td><td><span class="pill">${x.intent}</span></td><td class="muted">Not available</td><td class="muted">Not available</td></tr>`).join('')||'<tr><td colspan="5" class="empty">No suggestions returned. Try another phrase.</td></tr>';s.textContent=d.notice;}catch(e){s.textContent=e.message;document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Search could not be completed.</td></tr>'}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function exportCSV(){if(!keywordData.length)return alert('Search for keywords first.');let rows=[['Keyword','Word count','Intent','Search volume','Difficulty','CPC','Source'],...keywordData.map(x=>[x.keyword,x.words,x.intent,'Not available','Not available','Not available',x.source])];let csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');download(csv,'seo-master-keywords.csv','text/csv')}
 function download(data,name,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}async function saveKeywords(){if(!keywordData.length)return alert('No keyword data to save.');let q=document.getElementById('keywordq').value;let r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'keywords',label:'Keywords: '+q,query:q,keywords:keywordData})});if(r.ok){alert('Keyword research saved.');loadCounts()}}
@@ -51,40 +50,33 @@ async function loadSaved(){let el=document.getElementById('savedlist');try{let r
 function fmtNum(v){return v===null||v===undefined?'—':Number(v).toLocaleString()}
 function localBacklinkDate(){const n=new Date();const day=[n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),String(n.getDate()).padStart(2,'0')].join('-');return {client_date:day,client_month:day.slice(0,7)}}
 async function runBacklinkCheck(){
- const input=document.getElementById("backlink-url");
- const keyInput=document.getElementById("backlink-access-key");
- const url=input.value.trim(), accessKey=keyInput.value.trim();
- const status=document.getElementById("backlink-status");
- const button=document.getElementById("backlink-check-btn");
- const results=document.getElementById("backlink-results");
- if(!accessKey){status.textContent="Enter your private workspace key first.";keyInput.focus();return;}
- if(!url){status.textContent="Enter a domain or website URL first.";input.focus();return;}
- if(document.getElementById("remember-backlink-key").checked)localStorage.setItem("seoMasterProBacklinkWorkspaceKey",accessKey);
- else localStorage.removeItem("seoMasterProBacklinkWorkspaceKey");
- button.disabled=true;button.textContent="Checking…";status.textContent="Requesting live backlink totals and daily discovery counts…";results.classList.add("hidden");
+ const input=document.getElementById('backlink-url');
+ const url=input.value.trim();
+ const status=document.getElementById('backlink-status');
+ const button=document.getElementById('backlink-check-btn');
+ const results=document.getElementById('backlink-results');
+ if(!url){status.textContent='Enter a domain or website URL first.';input.focus();return;}
+ button.disabled=true;button.textContent='Checking…';status.textContent='Requesting live backlink totals and daily discovery counts…';results.classList.add('hidden');
  try{
-  const response=await fetch("/api/backlinks/lookup?url="+encodeURIComponent(url),{headers:{"X-Backlink-Access-Key":accessKey}});
+  const response=await fetch('/api/backlinks/lookup?url='+encodeURIComponent(url));
   const data=await response.json();
-  if(!response.ok)throw Error(data.detail||data.message||"Backlink lookup failed.");
-  const count=value=>value===null||value===undefined||value===""?"Not reported":Number(value).toLocaleString();
-  const usd=value=>value===null||value===undefined?"Not reported":"$"+Number(value).toFixed(5);
-  document.getElementById("bl-total-links").textContent=count(data.total_live_backlinks);
-  document.getElementById("bl-today-new").textContent=data.daily_data_available_today?count(data.new_backlinks_today):"Not reported yet";
-  document.getElementById("bl-today-lost").textContent=data.daily_data_available_today?count(data.lost_backlinks_today):"Not reported yet";
-  document.getElementById("bl-referring").textContent=count(data.referring_domains);
-  document.getElementById("bl-referring-pages").textContent=count(data.referring_pages);
-  document.getElementById("bl-new-domains").textContent=data.daily_data_available_today?count(data.new_referring_domains_today):"Not reported yet";
-  document.getElementById("bl-lost-domains").textContent=data.daily_data_available_today?count(data.lost_referring_domains_today):"Not reported yet";
-  document.getElementById("bl-daily-date").textContent=data.daily_date_utc||data.latest_reported_date_utc||"Pending";
-  document.getElementById("backlink-cost").textContent="DataForSEO charge for this check: "+usd(data.request_cost_usd)+" (summary: "+usd(data.request_cost_summary_usd)+"; daily history: "+usd(data.request_cost_daily_usd)+"). This amount is returned by the provider.";
-  document.getElementById("backlink-source-note").textContent=data.source_note+" · Target: "+data.target+" · fetched: "+data.data_fetched_at_utc;
-  document.getElementById("backlink-daily-note").textContent=data.daily_data_available_today?data.daily_note:data.daily_unavailable_note+" Latest available day: "+(data.latest_reported_date_utc||"none returned")+".";
-  input.value=data.target||url;
-  localStorage.setItem("seoMasterProBacklinkUrl",url);
-  results.classList.remove("hidden");
-  status.textContent="Live backlink summary retrieved.";
+  if(!response.ok)throw Error(data.detail||data.message||'Backlink lookup failed.');
+  const count=value=>value===null||value===undefined||value===''?'Not reported':Number(value).toLocaleString();
+  const usd=value=>value===null||value===undefined?'Not reported':'$'+Number(value).toFixed(5);
+  document.getElementById('bl-total-links').textContent=count(data.total_live_backlinks);
+  document.getElementById('bl-today-new').textContent=data.daily_data_available_today?count(data.new_backlinks_today):'Not reported yet';
+  document.getElementById('bl-today-lost').textContent=data.daily_data_available_today?count(data.lost_backlinks_today):'Not reported yet';
+  document.getElementById('bl-referring').textContent=count(data.referring_domains);
+  document.getElementById('bl-referring-pages').textContent=count(data.referring_pages);
+  document.getElementById('bl-new-domains').textContent=data.daily_data_available_today?count(data.new_referring_domains_today):'Not reported yet';
+  document.getElementById('bl-lost-domains').textContent=data.daily_data_available_today?count(data.lost_referring_domains_today):'Not reported yet';
+  document.getElementById('bl-daily-date').textContent=data.daily_date_utc||data.latest_reported_date_utc||'Pending';
+  document.getElementById('backlink-cost').textContent='Provider charge for this check: '+usd(data.request_cost_usd)+' (summary: '+usd(data.request_cost_summary_usd)+'; daily history: '+usd(data.request_cost_daily_usd)+').';
+  document.getElementById('backlink-source-note').textContent=data.source_note+' · Target: '+data.target+' · fetched: '+data.data_fetched_at_utc;
+  document.getElementById('backlink-daily-note').textContent=data.daily_data_available_today?data.daily_note:data.daily_unavailable_note+' Latest available day: '+(data.latest_reported_date_utc||'none returned')+'.';
+  input.value=data.target||url;localStorage.setItem('seoMasterProBacklinkUrl',url);results.classList.remove('hidden');status.textContent='Live backlink summary retrieved.';
  }catch(error){status.textContent=error.message;}
- finally{button.disabled=false;button.textContent="Check backlinks";}
+ finally{button.disabled=false;button.textContent='Check backlinks';}
 }
 async function loadCounts(){let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length}function openTrends(){let q=document.getElementById('trendq').value.trim();if(!q)return alert('Enter a topic.');let c=document.getElementById('trendcountry').value;window.open('https://trends.google.com/trends/explore?geo='+c+'&q='+encodeURIComponent(q),'_blank','noopener')}
 loadCounts();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});

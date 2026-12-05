@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request as FastAPIRequest
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, HttpUrl
@@ -6,7 +6,7 @@ from urllib.parse import quote, urlparse, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from html.parser import HTMLParser
-import base64, hmac, json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
+import base64, json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
 from datetime import datetime, date, timezone
 from pathlib import Path
 
@@ -837,13 +837,35 @@ def _dataforseo_request(endpoint: str, payload):
     return result, cost
 
 
+# Lightweight in-memory guardrails for the public paid endpoint.
+_BACKLINK_REQUESTS_BY_IP = {}
+_BACKLINK_REQUESTS_BY_DAY = {}
+_BACKLINK_PER_IP_PER_HOUR = 5
+_BACKLINK_GLOBAL_PER_DAY = 50
+
+def _check_public_backlink_rate_limit(request):
+    now = datetime.now(timezone.utc)
+    ip = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+    if not ip and request.client:
+        ip = request.client.host
+    ip = ip or 'unknown'
+    cutoff = now.timestamp() - 3600
+    recent = [stamp for stamp in _BACKLINK_REQUESTS_BY_IP.get(ip, []) if stamp > cutoff]
+    per_ip_limit = int(os.environ.get('BACKLINK_PER_IP_PER_HOUR', _BACKLINK_PER_IP_PER_HOUR))
+    if len(recent) >= per_ip_limit:
+        raise HTTPException(429, 'Too many backlink checks from this connection. Please try again in an hour.')
+    day = now.date().isoformat()
+    count = _BACKLINK_REQUESTS_BY_DAY.get(day, 0)
+    daily_limit = int(os.environ.get('BACKLINK_GLOBAL_PER_DAY', _BACKLINK_GLOBAL_PER_DAY))
+    if count >= daily_limit:
+        raise HTTPException(429, 'The public backlink-check quota for today has been reached. Please try again tomorrow.')
+    recent.append(now.timestamp())
+    _BACKLINK_REQUESTS_BY_IP[ip] = recent
+    _BACKLINK_REQUESTS_BY_DAY[day] = count + 1
+
 @app.get('/api/backlinks/lookup')
-def paid_backlink_lookup(url: str, x_backlink_access_key: str = Header(default='')):
-    expected_access_key = (os.environ.get('BACKLINK_ACCESS_KEY') or '').strip()
-    if not expected_access_key:
-        raise HTTPException(503, 'The private workspace key is not configured. Add BACKLINK_ACCESS_KEY in Render Environment.')
-    if not x_backlink_access_key or not hmac.compare_digest(x_backlink_access_key, expected_access_key):
-        raise HTTPException(403, 'Enter the correct private workspace key to use the paid backlink checker.')
+def paid_backlink_lookup(url: str, request: FastAPIRequest):
+    _check_public_backlink_rate_limit(request)
     try:
         target = _dataforseo_target(url)
     except ValueError as exc:
