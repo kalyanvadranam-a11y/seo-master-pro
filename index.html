@@ -84,31 +84,36 @@
 </section><section id="saved" class="page hidden"><div class="pagehead"><div><div class="eyebrow">YOUR LIBRARY</div><div class="h1">Saved Research</div><div class="sub">Your saved keyword lists and audit reports, stored in the local database.</div></div><button class="btn secondary" onclick="loadSaved()">Refresh</button></div><div class="card"><div id="savedlist" class="empty">Loading saved research…</div></div></section>
 <section id="trends" class="page hidden"><div class="pagehead"><div><div class="eyebrow">SEARCH INTEREST</div><div class="h1">Trends & Insights</div><div class="sub">Explore search-interest patterns using Google's public Trends interface.</div></div></div><div class="card"><div class="paneltitle">Explore Google Trends</div><div class="sub">Enter a topic to open a Google Trends exploration for your selected market. Trends data is normalized interest over time, not absolute search volume.</div><div class="formrow"><input id="trendq" class="field grow" placeholder="e.g. electric cars"><select id="trendcountry" class="field"><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><button class="btn" onclick="openTrends()">Explore trends ↗</button></div><div class="hint">Google Trends opens in a new tab. This app does not scrape or fabricate trend values.</div></div></section>
 <section id="traffic" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">SYNTHETIC MONITORING</div><div class="h1">Traffic Test Bot</div><div class="sub">Run a small, controlled health check against this SEO Master Pro server.</div></div><span class="pill">Test mode only</span></div>
+<div class="pagehead"><div><div class="eyebrow">WEBSITE AVAILABILITY</div><div class="h1">Website Traffic Tester</div><div class="sub">Paste a website link and run a small number of server availability checks.</div></div><span class="pill">Monitoring mode</span></div>
 <div class="grid">
-<div class="card"><div class="iconbox">↗</div><div class="metric" id="health-test-completed">0</div><div class="metriclabel">Requests completed</div></div>
-<div class="card"><div class="iconbox">×</div><div class="metric" id="health-test-failed">0</div><div class="metriclabel">Failed requests</div></div>
+<div class="card"><div class="iconbox">↗</div><div class="metric" id="health-test-completed">0</div><div class="metriclabel">Checks completed</div></div>
+<div class="card"><div class="iconbox">×</div><div class="metric" id="health-test-failed">0</div><div class="metriclabel">Failed checks</div></div>
 <div class="card"><div class="iconbox">◷</div><div class="metric" id="health-test-average">—</div><div class="metriclabel">Average response time</div></div>
 <div class="card"><div class="iconbox">●</div><div class="metric" id="health-test-status">Idle</div><div class="metriclabel">Test status</div></div>
 </div>
 <div class="card">
-<div class="paneltitle">Configure a test run</div>
-<div class="sub">Choose how many sequential health-check requests to send. The limit is 20 requests per run.</div>
+<div class="paneltitle">1. Paste your website URL</div>
+<div class="sub">Enter a website you own or have permission to monitor.</div>
+<div class="formrow">
+<input id="health-test-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url">
+</div>
+<div class="paneltitle" style="margin-top:18px">2. Choose the number of checks</div>
+<div class="sub">Each check sends one lightweight HTTP HEAD request. Maximum 5 checks per run.</div>
 <div class="formrow" style="align-items:center;flex-wrap:wrap">
-<label for="health-test-count" style="font-weight:650">Requests per run</label>
-<input id="health-test-count" class="field" style="width:125px" type="number" min="1" max="20" step="1" value="5">
+<label for="health-test-count" style="font-weight:650">Checks per run</label>
+<input id="health-test-count" class="field" style="width:125px" type="number" min="1" max="5" step="1" value="2">
 <button id="health-test-start" class="btn" onclick="startHealthTest()">Start test</button>
 <button id="health-test-stop" class="btn secondary" onclick="stopHealthTest()" disabled>Stop</button>
 </div>
-<div class="hint">Endpoint: <b>/api/health</b> · Sequential requests · 300 ms pause between requests · No page loads or third-party tracking scripts.</div>
-<div class="status" id="health-test-message" aria-live="polite">Ready to test the server health endpoint.</div>
+<div class="hint">Availability checks only · No page content is loaded · No browser scripts, analytics tags or ads are executed.</div>
+<div class="status" id="health-test-message" aria-live="polite">Paste a website URL to begin.</div>
 <div id="health-test-progress" class="hint">No test has been run yet.</div>
 </div>
 <div class="card" style="margin-top:16px">
 <div class="paneltitle">Latest test results</div>
-<div id="health-test-results" class="empty">Run a health check to see response results here.</div>
+<div id="health-test-results" class="empty">Enter a website URL and run a check to see results.</div>
 </div>
-<div class="notice"><b>Important:</b> These are synthetic health-check requests, not real visitors. They do not open website pages or generate Google Analytics visits, AdSense impressions, or advertising clicks. This tool is for checking server availability and response time only; it does not create or boost traffic.</div>
+<div class="notice"><b>Important:</b> This is an availability monitor, not a visitor generator. HEAD checks are not genuine page views and do not create real visitors or advertising impressions. Keep checks limited to websites you own or are authorized to monitor.</div>
 </section>
 <section id="growth" class="page hidden">
 <div class="pagehead"><div><div class="eyebrow">REAL VISITOR ACQUISITION</div><div class="h1">Traffic Growth Manager</div><div class="sub">Create campaign links and plan promotion that can bring genuine visitors to your website.</div></div><span class="pill green">Campaign planner</span></div>
@@ -406,139 +411,61 @@ function stopHealthTest(){
 }
 async function startHealthTest(){
  if(healthTestActive)return;
+ const target=document.getElementById('health-test-url').value.trim();
  const count=Number(document.getElementById('health-test-count').value);
  const message=document.getElementById('health-test-message');
- if(!Number.isInteger(count)||count<1||count>20){
-  message.textContent='Enter a whole number from 1 to 20.';
-  return;
+ let parsed;
+ try{parsed=new URL(target);}catch(_){message.textContent='Paste a valid website URL, including https://';return;}
+ if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){
+  message.textContent='Enter a valid public website URL beginning with https://';return;
+ }
+ if(!Number.isInteger(count)||count<1||count>5){
+  message.textContent='Enter a whole number from 1 to 5.';return;
  }
  healthTestActive=true;
  healthTestStopRequested=false;
  const startButton=document.getElementById('health-test-start');
  const stopButton=document.getElementById('health-test-stop');
- startButton.disabled=true;
- stopButton.disabled=false;
+ startButton.disabled=true;stopButton.disabled=false;
  document.getElementById('health-test-status').textContent='Running';
  document.getElementById('health-test-completed').textContent='0';
  document.getElementById('health-test-failed').textContent='0';
  document.getElementById('health-test-average').textContent='—';
- document.getElementById('health-test-results').innerHTML='<div class="empty">Testing /api/health…</div>';
- const rows=[],times=[];
- let completed=0,failed=0;
+ document.getElementById('health-test-results').innerHTML='<div class="empty">Checking '+esc(parsed.hostname)+'…</div>';
+ const rows=[],times=[];let completed=0,failed=0;
  for(let i=1;i<=count;i++){
   if(healthTestStopRequested)break;
-  const started=performance.now();
   try{
    healthTestController=new AbortController();
-   const response=await fetch('/api/health?synthetic_probe=1',{
-    method:'GET',
-    cache:'no-store',
-    headers:{'X-SEO-Master-Probe':'1'},
-    signal:healthTestController.signal
+   const response=await fetch('/api/traffic-test/check?url='+encodeURIComponent(parsed.toString()),{
+    method:'GET',cache:'no-store',signal:healthTestController.signal
    });
-   const elapsed=Math.round(performance.now()-started);
-   let data={};
-   try{data=await response.json();}catch(_){}
-   if(!response.ok||data.ok!==true)throw new Error('HTTP '+response.status+' — health check did not pass');
-   completed++;
-   times.push(elapsed);
-   rows.push({number:i,result:'PASS',latency:elapsed,detail:'HTTP '+response.status});
+   const data=await response.json();
+   if(!response.ok)throw new Error(data.detail||'Website check failed.');
+   const latency=Number(data.latency_ms);
+   if(data.ok){completed++;if(Number.isFinite(latency))times.push(latency);}
+   else failed++;
+   rows.push({number:i,result:data.ok?'PASS':'FAILED',latency:Number.isFinite(latency)?latency:null,status:data.status===null?'No response':'HTTP '+data.status,detail:data.message||''});
   }catch(error){
    if(error&&error.name==='AbortError'&&healthTestStopRequested)break;
-   failed++;
-   const detail=error&&error.message?error.message:'Request failed';
-   rows.push({number:i,result:'FAILED',latency:null,detail});
-  }finally{
-   healthTestController=null;
-  }
+   failed++;rows.push({number:i,result:'FAILED',latency:null,status:'Request failed',detail:error&&error.message?error.message:'Could not check website'});
+  }finally{healthTestController=null;}
   document.getElementById('health-test-completed').textContent=completed;
   document.getElementById('health-test-failed').textContent=failed;
-  document.getElementById('health-test-average').textContent=times.length
-   ?Math.round(times.reduce((sum,value)=>sum+value,0)/times.length)+' ms':'—';
-  document.getElementById('health-test-progress').textContent=
-   'Processed '+(completed+failed)+' of '+count+' requested checks.';
+  document.getElementById('health-test-average').textContent=times.length?Math.round(times.reduce((sum,value)=>sum+value,0)/times.length)+' ms':'—';
+  document.getElementById('health-test-progress').textContent='Processed '+(completed+failed)+' of '+count+' requested checks.';
   document.getElementById('health-test-results').innerHTML=
-   '<div class="tablewrap"><table><thead><tr><th>#</th><th>Result</th><th>Response time</th><th>Details</th></tr></thead><tbody>'+
-   rows.map(row=>'<tr><td>'+row.number+'</td><td><span class="pill '+(row.result==='PASS'?'green':'')+'">'+row.result+'</span></td><td>'+(row.latency===null?'—':row.latency+' ms')+'</td><td>'+esc(row.detail)+'</td></tr>').join('')+
+   '<div class="tablewrap"><table><thead><tr><th>#</th><th>Result</th><th>HTTP status</th><th>Response time</th><th>Details</th></tr></thead><tbody>'+
+   rows.map(row=>'<tr><td>'+row.number+'</td><td><span class="pill '+(row.result==='PASS'?'green':'')+'">'+row.result+'</span></td><td>'+esc(row.status)+'</td><td>'+(row.latency===null?'—':row.latency+' ms')+'</td><td>'+esc(row.detail)+'</td></tr>').join('')+
    '</tbody></table></div>';
-  message.textContent=healthTestStopRequested?'Test stopped by user.':
-   'Completed check '+(completed+failed)+' of '+count+'.';
-  if(i<count&&!healthTestStopRequested)await new Promise(resolve=>setTimeout(resolve,300));
+  message.textContent='Completed check '+(completed+failed)+' of '+count+'.';
+  if(i<count&&!healthTestStopRequested)await new Promise(resolve=>setTimeout(resolve,1500));
  }
- healthTestActive=false;
- healthTestController=null;
- startButton.disabled=false;
- stopButton.disabled=true;
+ healthTestActive=false;healthTestController=null;
+ startButton.disabled=false;stopButton.disabled=true;
  document.getElementById('health-test-status').textContent=healthTestStopRequested?'Stopped':'Complete';
- if(healthTestStopRequested){
-  message.textContent='Test stopped. '+(completed+failed)+' of '+count+' checks processed.';
- }else{
-  message.textContent='Test complete: '+completed+' passed, '+failed+' failed.';
- }
+ message.textContent=healthTestStopRequested?'Test stopped. '+(completed+failed)+' of '+count+' checks processed.':'Test complete: '+completed+' passed, '+failed+' failed.';
 }
-function updateGrowthBudget(){
- const goal=Number(document.getElementById('growth-goal').value);
- const cpc=Number(document.getElementById('growth-cpc').value);
- const validGoal=Number.isFinite(goal)&&goal>0?goal:0;
- const validCpc=Number.isFinite(cpc)&&cpc>=0?cpc:0;
- const budget=validGoal*validCpc;
- const formatted='₹'+Math.round(budget).toLocaleString('en-IN');
- document.getElementById('growth-goal-display').textContent=validGoal.toLocaleString('en-IN');
- document.getElementById('growth-budget-display').textContent=formatted;
- document.getElementById('growth-budget-calc').textContent='Estimated budget: '+formatted+'/day';
-}
-document.getElementById('growth-goal').addEventListener('input',updateGrowthBudget);
-document.getElementById('growth-cpc').addEventListener('input',updateGrowthBudget);
-function buildGrowthLink(){
- const input=document.getElementById('growth-url');
- const status=document.getElementById('growth-status');
- const raw=input.value.trim();
- if(!raw){status.textContent='Enter the website page URL first.';input.focus();return;}
- let url;
- try{url=new URL(raw);}catch(_){status.textContent='Enter a complete URL, including https://';return;}
- if(!['http:','https:'].includes(url.protocol)||!url.hostname.includes('.')){
-  status.textContent='Enter a valid public website URL beginning with https://';
-  return;
- }
- const source=document.getElementById('growth-source').value;
- const medium=document.getElementById('growth-medium').value;
- const campaign=document.getElementById('growth-campaign').value.trim();
- const content=document.getElementById('growth-content').value.trim();
- if(!campaign){status.textContent='Enter a campaign name so you can identify this promotion.';document.getElementById('growth-campaign').focus();return;}
- url.searchParams.set('utm_source',source);
- url.searchParams.set('utm_medium',medium);
- url.searchParams.set('utm_campaign',campaign.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,''));
- if(content)url.searchParams.set('utm_content',content.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,''));
- else url.searchParams.delete('utm_content');
- document.getElementById('growth-link').value=url.toString();
- document.getElementById('growth-link-wrap').classList.remove('hidden');
- status.textContent='Tracking link created. Add it to the matching post or campaign.';
- try{localStorage.setItem('seoMasterProGrowthSettings',JSON.stringify({
-  url:raw,goal:document.getElementById('growth-goal').value,
-  cpc:document.getElementById('growth-cpc').value,source,medium,campaign,content
- }));}catch(_){}
-}
-async function copyGrowthLink(){
- const field=document.getElementById('growth-link');
- if(!field.value)return;
- try{await navigator.clipboard.writeText(field.value);document.getElementById('growth-status').textContent='Tracking link copied.';}
- catch(_){field.focus();field.select();document.getElementById('growth-status').textContent='Select and copy the tracking link.';}
-}
-function openGrowthLink(){
- const value=document.getElementById('growth-link').value;
- if(!value)return;
- const url=new URL(value);
- window.open(url.toString(),'_blank','noopener,noreferrer');
-}
-try{
- const saved=JSON.parse(localStorage.getItem('seoMasterProGrowthSettings')||'null');
- if(saved){
-  for(const [key,id] of [['url','growth-url'],['goal','growth-goal'],['cpc','growth-cpc'],['source','growth-source'],['medium','growth-medium'],['campaign','growth-campaign'],['content','growth-content']]){
-   if(saved[key]!==undefined&&document.getElementById(id))document.getElementById(id).value=saved[key];
-  }
- }
-}catch(_){}
-updateGrowthBudget();
 async function loadCounts(){let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length}function openTrends(){let q=document.getElementById('trendq').value.trim();if(!q)return alert('Enter a topic.');let c=document.getElementById('trendcountry').value;window.open('https://trends.google.com/trends/explore?geo='+c+'&q='+encodeURIComponent(q),'_blank','noopener')}
 loadCounts();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});
 </script></body></html>
