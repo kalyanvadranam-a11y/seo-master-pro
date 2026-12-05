@@ -373,8 +373,10 @@ def fetch(url):
         parser.meta.get('googlebot', ''),
         response_headers_robots
     ]).lower()
-    noindex = bool(re.search(r'(^|[,;\s])noindex([,;\s]|$)', robots_directives))
-    nofollow = bool(re.search(r'(^|[,;\s])nofollow([,;\s]|$)', robots_directives))
+    # "none" is a robots directive equivalent to "noindex, nofollow".
+    robot_tokens = set(re.findall(r'[a-z_-]+', robots_directives))
+    noindex = 'noindex' in robot_tokens or 'none' in robot_tokens
+    nofollow = 'nofollow' in robot_tokens or 'none' in robot_tokens
 
     canonical_values = parser.canonical_hrefs
     canonical = urljoin(final, canonical_values[0]) if canonical_values else ''
