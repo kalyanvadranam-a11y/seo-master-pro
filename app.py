@@ -1619,6 +1619,39 @@ def _dataforseo_target(value: str) -> str:
     return host[4:] if host.startswith('www.') else host
 
 
+def _dataforseo_http_error_detail(exc: HTTPError, endpoint: str) -> str:
+    """Summarize provider errors without exposing Authorization or request secrets."""
+    try:
+        raw = exc.read(20000).decode('utf-8', errors='replace').strip()
+    except Exception:
+        raw = ''
+    provider_code = None
+    provider_message = ''
+    try:
+        body = json.loads(raw) if raw else {}
+        if isinstance(body, dict):
+            provider_code = body.get('status_code')
+            provider_message = str(body.get('status_message') or body.get('message') or body.get('error') or '')
+    except Exception:
+        pass
+    parts = [f'DataForSEO endpoint {endpoint} returned HTTP {exc.code}.']
+    if provider_code is not None:
+        parts.append(f'Provider status {provider_code}.')
+    if provider_message:
+        parts.append(provider_message[:350])
+    elif exc.code == 401:
+        parts.append('The provider returned HTTP 401 Unauthorized. Confirm the API login and API password.')
+    elif exc.code == 403:
+        parts.append('The provider returned HTTP 403 Forbidden. The separate free account-authentication test may pass; this response does not by itself prove that the API login/password are wrong. Check DataForSEO API Access/IP restrictions and the provider Errors page.')
+    elif exc.code == 402:
+        parts.append('The provider returned HTTP 402 Payment Required. Check balance and API spending limits.')
+    elif raw and not raw.lstrip().startswith('<'):
+        parts.append(raw[:250])
+    else:
+        parts.append('The provider returned a non-JSON gateway response. Check DataForSEO Errors/Usage for the request.')
+    return ' '.join(parts)
+
+
 def _dataforseo_request(endpoint: str, payload):
     login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
     password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
@@ -1635,7 +1668,7 @@ def _dataforseo_request(endpoint: str, payload):
             'Authorization': 'Basic ' + token,
             'Content-Type': 'application/json',
             'Accept': 'application/json',
-            'User-Agent': 'SEO-Master-Pro/1.3'
+            'User-Agent': 'SEO-Master-Pro/1.5'
         },
         method='POST'
     )
@@ -1643,27 +1676,26 @@ def _dataforseo_request(endpoint: str, payload):
         with urlopen(req, timeout=30) as response:
             response_data = json.loads(response.read(4_000_000).decode('utf-8'))
     except HTTPError as exc:
-        if exc.code in (401, 403):
-            raise HTTPException(502, 'DataForSEO rejected the API credentials. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render Environment.')
-        if exc.code == 402:
-            raise HTTPException(402, 'The DataForSEO account has insufficient balance or is not enabled for this API.')
-        if exc.code == 429:
-            raise HTTPException(429, 'The DataForSEO API rate limit was reached. Try again shortly.')
-        raise HTTPException(502, f'DataForSEO returned HTTP {exc.code}.')
+        status = 402 if exc.code == 402 else 502
+        raise HTTPException(status, _dataforseo_http_error_detail(exc, endpoint))
     except (URLError, TimeoutError, socket.timeout):
-        raise HTTPException(502, 'Could not reach DataForSEO. Try again shortly.')
+        raise HTTPException(502, f'Could not reach DataForSEO endpoint {endpoint}. Try again shortly.')
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(502, 'DataForSEO returned an unreadable response.')
+        raise HTTPException(502, f'DataForSEO endpoint {endpoint} returned an unreadable response.')
     if not isinstance(response_data, dict):
         raise HTTPException(502, 'DataForSEO returned an unexpected response.')
     if response_data.get('status_code') != 20000:
-        raise HTTPException(502, str(response_data.get('status_message') or 'DataForSEO request failed.')[:500])
+        code = response_data.get('status_code')
+        message = str(response_data.get('status_message') or 'DataForSEO request failed.')[:400]
+        raise HTTPException(502, f'DataForSEO status {code} for {endpoint}: {message}')
     tasks = response_data.get('tasks') or []
     if not tasks:
-        raise HTTPException(502, 'DataForSEO returned no task result.')
+        raise HTTPException(502, f'DataForSEO returned no task result for {endpoint}.')
     task = tasks[0]
     if task.get('status_code') != 20000:
-        raise HTTPException(502, str(task.get('status_message') or 'DataForSEO task failed.')[:500])
+        code = task.get('status_code')
+        message = str(task.get('status_message') or 'DataForSEO task failed.')[:400]
+        raise HTTPException(502, f'DataForSEO task status {code} for {endpoint}: {message}')
     results = task.get('result') or []
     result = results[0] if results and isinstance(results[0], dict) else {}
     try:
@@ -1932,74 +1964,92 @@ def search_backlink_prospects(campaign_id: int, category: str = 'all',
 
 @app.get('/api/dataforseo/connection-test')
 def dataforseo_connection_test():
-    """Free authentication check using DataForSEO's uncharged user_data endpoint.
-    Returns provider status only; never exposes credentials, login, balance, or account data.
-    """
+    """Free credential + free Sandbox API checks. No production API calls or charges."""
     login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
     password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
     if not login or not password:
         raise HTTPException(503, 'Render is missing DATAFORSEO_LOGIN or DATAFORSEO_PASSWORD.')
 
     token = base64.b64encode(f'{login}:{password}'.encode('utf-8')).decode('ascii')
-    req = Request(
+    auth_headers = {
+        'Authorization': 'Basic ' + token,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'User-Agent': 'SEO-Master-Pro/1.5'
+    }
+    auth_req = Request(
         'https://api.dataforseo.com/v3/appendix/user_data',
-        headers={
-            'Authorization': 'Basic ' + token,
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'User-Agent': 'SEO-Master-Pro/1.4'
-        },
+        headers=auth_headers,
         method='GET'
     )
-
-    def public_error(code, message=''):
-        hints = {
-            40100: 'DataForSEO did not accept the API login/password. Re-copy the API login and API password from API Access; do not use the dashboard password or Base64 field.',
-            40104: 'DataForSEO says the account is not fully verified. Complete the verification prompts in the DataForSEO dashboard.',
-            40200: 'DataForSEO says the account balance is insufficient for the requested API access.',
-            40203: 'A DataForSEO spending limit has been reached. Review API Settings and Usage.',
-            40204: 'DataForSEO reports that this API is not enabled for the account. Check API access/plans with DataForSEO support.',
-            40207: 'DataForSEO is blocking the request because an IP whitelist is enabled. Review IP Access; Render free services do not have a stable outbound IP.',
-        }
-        if code in hints:
-            return {'ok': False, 'provider': 'DataForSEO', 'provider_status_code': code, 'message': hints[code], 'check_cost_usd': 0}
-        safe = (message or 'DataForSEO rejected the free authentication check.')[:300]
-        return {'ok': False, 'provider': 'DataForSEO', 'provider_status_code': code, 'message': safe, 'check_cost_usd': 0}
-
     try:
-        with urlopen(req, timeout=20) as response:
-            payload = json.loads(response.read(2_000_000).decode('utf-8'))
+        with urlopen(auth_req, timeout=20) as response:
+            auth_payload = json.loads(response.read(2_000_000).decode('utf-8'))
     except HTTPError as exc:
-        try:
-            raw = exc.read(1_000_000).decode('utf-8', errors='replace')
-            body = json.loads(raw) if raw else {}
-        except Exception:
-            body = {}
-        code = body.get('status_code') if isinstance(body, dict) else None
-        message = body.get('status_message', '') if isinstance(body, dict) else ''
-        if not code and exc.code == 401:
-            code = 40100
-        return public_error(code, message)
+        detail = _dataforseo_http_error_detail(exc, '/v3/appendix/user_data')
+        return {'ok': False, 'provider': 'DataForSEO', 'authentication': {'ok': False, 'message': detail}, 'sandbox_checks': [], 'check_cost_usd': 0}
     except (URLError, TimeoutError, socket.timeout):
-        raise HTTPException(502, 'Could not reach DataForSEO. Try the free connection test again later.')
+        raise HTTPException(502, 'Could not reach the free DataForSEO account-authentication endpoint.')
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(502, 'DataForSEO returned an unreadable response.')
+        raise HTTPException(502, 'DataForSEO returned an unreadable account-authentication response.')
 
-    if not isinstance(payload, dict):
-        raise HTTPException(502, 'DataForSEO returned an unexpected response.')
-    code = payload.get('status_code')
-    message = payload.get('status_message', '')
-    if code != 20000:
-        return public_error(code, message)
-    tasks = payload.get('tasks') or []
-    if payload.get('tasks_error') or any(t.get('status_code') != 20000 for t in tasks if isinstance(t, dict)):
-        failed = next((t for t in tasks if isinstance(t, dict) and t.get('status_code') != 20000), {})
-        return public_error(failed.get('status_code'), failed.get('status_message', ''))
+    auth_code = auth_payload.get('status_code') if isinstance(auth_payload, dict) else None
+    if auth_code != 20000:
+        message = str((auth_payload or {}).get('status_message') or 'Account authentication failed.')[:350]
+        return {
+            'ok': False, 'provider': 'DataForSEO',
+            'authentication': {'ok': False, 'provider_status_code': auth_code, 'message': message},
+            'sandbox_checks': [], 'check_cost_usd': 0
+        }
+
+    def sandbox_check(name, endpoint, payload):
+        req = Request(
+            'https://sandbox.dataforseo.com' + endpoint,
+            data=json.dumps(payload).encode('utf-8'),
+            headers=auth_headers,
+            method='POST'
+        )
+        try:
+            with urlopen(req, timeout=25) as response:
+                body = json.loads(response.read(2_000_000).decode('utf-8'))
+        except HTTPError as exc:
+            return {'name': name, 'ok': False, 'message': _dataforseo_http_error_detail(exc, 'sandbox' + endpoint)}
+        except (URLError, TimeoutError, socket.timeout):
+            return {'name': name, 'ok': False, 'message': 'Could not reach DataForSEO Sandbox.'}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {'name': name, 'ok': False, 'message': 'Sandbox returned an unreadable response.'}
+
+        code = body.get('status_code') if isinstance(body, dict) else None
+        tasks = (body or {}).get('tasks') or []
+        task_code = tasks[0].get('status_code') if tasks and isinstance(tasks[0], dict) else None
+        task_message = str(tasks[0].get('status_message') or '')[:300] if tasks and isinstance(tasks[0], dict) else ''
+        message = str((body or {}).get('status_message') or '')[:300]
+        ok = code == 20000 and (task_code is None or task_code == 20000)
+        return {
+            'name': name, 'ok': ok, 'http_response': 'received',
+            'provider_status_code': code, 'task_status_code': task_code,
+            'message': task_message or message or ('Sandbox accepted the endpoint.' if ok else 'Sandbox rejected the endpoint.')
+        }
+
+    serp_test = sandbox_check(
+        'Google Organic SERP endpoint',
+        '/v3/serp/google/organic/live/advanced',
+        [{'keyword': 'interior design', 'location_name': 'India', 'language_code': 'en', 'depth': 10}]
+    )
+    backlink_test = sandbox_check(
+        'Backlinks Summary endpoint',
+        '/v3/backlinks/summary/live',
+        [{'target': 'example.com', 'include_subdomains': True,
+          'backlinks_status_type': 'live', 'internal_list_limit': 10}]
+    )
+    checks = [serp_test, backlink_test]
     return {
-        'ok': True,
+        'ok': all(item.get('ok') for item in checks),
         'provider': 'DataForSEO',
-        'message': 'API credentials accepted. The free connection test succeeded; no backlink lookup was run.',
-        'check_cost_usd': 0
+        'authentication': {'ok': True, 'message': 'API credentials accepted by the free account endpoint.'},
+        'sandbox_checks': checks,
+        'check_cost_usd': 0,
+        'notice': 'Sandbox returns sample data only. No live SERP or backlink query was submitted and no account balance was charged.'
     }
 
 
