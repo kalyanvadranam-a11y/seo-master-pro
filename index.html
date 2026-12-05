@@ -16,6 +16,45 @@
 <div class="status" id="backlink-status"></div>
 <div class="backlink-help"><b>How free results work</b><br>Without a paid data-provider connection, this checker uses OpenPageScore/Common Crawl. It can show a limited list of referring domains seen in quarterly crawl releases, but it does not include the number of individual backlinks, source-page URLs, anchor text or daily new/lost links. For richer in-app results across any domain, the site owner must connect a paid backlink index. Each paid provider request is charged and the actual returned cost is displayed below.<br><br><a href="https://ahrefs.com/backlink-checker" target="_blank" rel="noopener noreferrer">Compare with Ahrefs' free backlink checker ↗</a> (Ahrefs' standalone checker provides a limited free sample; it is not connected to this app's data).</div>
 </div>
+<div class="card" id="csv-import-card" style="margin-top:16px">
+<div class="paneltitle">Import a backlink CSV report</div>
+<div class="sub">Use an export from a backlink tool for your own site or a competitor. The CSV must contain referring/source page URLs and, when available, target URLs, anchor text and date columns.</div>
+<div class="formrow">
+<input id="csv-site" class="field grow" placeholder="Website being analysed, e.g. competitor.com" autocomplete="url">
+<input id="csv-file" class="file-field" type="file" accept=".csv,text/csv">
+</div>
+<div class="upload-row">
+<button id="csv-import-btn" class="btn" onclick="importBacklinkCsv()">Upload CSV &amp; compare</button>
+<span class="backlink-meta">CSV up to 10 MB · Maximum 100,000 rows</span>
+</div>
+<div class="status" id="csv-status"></div>
+<div class="backlink-help">Supported column examples: <b>Linking page</b>, <b>Source URL</b>, or <b>Referring page URL</b>; optional <b>Target URL</b>, <b>Anchor text</b>, <b>First seen</b> and <b>Last crawled</b>. If the target column is missing, rows are treated as links to the website entered above. Upload a first report to create a baseline; upload a later report for the same domain to calculate newly observed and no-longer-listed links.</div>
+</div>
+<div id="csv-results" class="hidden" style="margin-top:16px">
+<div class="pagehead"><div><div class="paneltitle">CSV backlink report</div><div class="sub" id="csv-summary-caption">Latest imported snapshot</div></div><button class="btn secondary small" onclick="loadCsvBacklinkSummary()">Refresh report</button></div>
+<div class="backlink-metrics">
+<div class="card"><div class="metric" id="csv-total">—</div><div class="metriclabel">Unique backlinks in latest CSV</div></div>
+<div class="card"><div class="metric" id="csv-new">—</div><div class="metriclabel">New since previous CSV</div></div>
+<div class="card"><div class="metric" id="csv-lost">—</div><div class="metriclabel">Lost since previous CSV</div></div>
+<div class="card"><div class="metric" id="csv-domains">—</div><div class="metriclabel">Unique referring domains</div></div>
+</div>
+<div class="backlink-metrics">
+<div class="card"><div class="metric" id="csv-new-today">—</div><div class="metriclabel">Newly observed today (CSV comparisons)</div></div>
+<div class="card"><div class="metric" id="csv-first-today">—</div><div class="metriclabel">First seen today (CSV date)</div></div>
+<div class="card"><div class="metric" id="csv-crawled-today">—</div><div class="metriclabel">Last crawled today (CSV date)</div></div>
+<div class="card"><div class="metric" id="csv-details">—</div><div class="metriclabel">Unique source-to-target page pairs</div></div>
+</div>
+<div class="card" style="margin-top:15px">
+<div class="paneltitle">Backlink rows in latest CSV</div>
+<div class="sub">Rows are deduplicated by referring page URL plus target page URL. They are link records from your uploaded export, not live measurements from our crawler.</div>
+<div class="tablewrap" id="csv-links"><div class="empty">Import a CSV report to see backlink rows.</div></div>
+</div>
+<div class="card" style="margin-top:15px">
+<div class="paneltitle">Upload history</div>
+<div class="tablewrap" id="csv-history"><div class="empty">No reports uploaded yet.</div></div>
+</div>
+<div class="notice">“New since previous CSV” and “Lost since previous CSV” compare two uploaded snapshots for the same domain. “First seen today” and “Last crawled today” use dates present in the CSV. A single CSV cannot reveal links that appeared today unless it contains dated discovery information. This is report-based monitoring, not continuous crawling.</div>
+</div>
 <div id="backlink-results" class="hidden">
 <div class="backlink-metrics">
 <div class="card"><div class="iconbox">↗</div><div class="metric" id="bl-total-links">—</div><div class="metriclabel">Total live backlinks</div></div>
@@ -192,6 +231,81 @@ async function runBacklinkCheck(){
  }catch(error){status.textContent=error.message;}
  finally{button.disabled=false;button.textContent='Check backlinks';}
 }
+async function importBacklinkCsv(){
+ const site=document.getElementById('csv-site').value.trim();
+ const fileInput=document.getElementById('csv-file');
+ const file=fileInput.files&&fileInput.files[0];
+ const status=document.getElementById('csv-status');
+ const button=document.getElementById('csv-import-btn');
+ if(!site){status.textContent='Enter the website domain that the CSV report is about.';return;}
+ if(!file){status.textContent='Choose a CSV export file first.';return;}
+ if(!/\.csv$/i.test(file.name)){status.textContent='Please select a .csv file.';return;}
+ if(file.size>10*1024*1024){status.textContent='The CSV must be 10 MB or smaller.';return;}
+ const dates=localBacklinkDate();
+ const form=new FormData();
+ form.append('site',site);
+ form.append('file',file);
+ form.append('client_date',dates.client_date);
+ form.append('client_month',dates.client_month);
+ button.disabled=true;
+ button.textContent='Importing…';
+ status.textContent='Reading CSV rows and comparing with the previous report…';
+ try{
+  const response=await fetch('/api/backlinks/import',{method:'POST',body:form});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.detail||'CSV import failed.');
+  document.getElementById('csv-site').value=data.site||site;
+  status.textContent=data.message+' Unique backlink rows in this report: '+Number(data.backlinks_in_snapshot||0).toLocaleString()+'.';
+  if(data.is_baseline) status.textContent+=' This is the first report (baseline); upload a later report to calculate changes.';
+  await loadCsvBacklinkSummary(data.site||site);
+ }catch(error){
+  status.textContent=error.message||'Could not import this CSV.';
+ }finally{
+  button.disabled=false;
+  button.textContent='Upload CSV & compare';
+ }
+}
+async function loadCsvBacklinkSummary(siteOverride){
+ const site=(siteOverride||document.getElementById('csv-site').value||'').trim();
+ if(!site)return;
+ const results=document.getElementById('csv-results');
+ const status=document.getElementById('csv-status');
+ const dates=localBacklinkDate();
+ try{
+  const url='/api/backlinks/summary?site='+encodeURIComponent(site)+'&client_date='+dates.client_date+'&client_month='+dates.client_month;
+  const response=await fetch(url);
+  const data=await response.json();
+  if(!response.ok)throw Error(data.detail||'Could not load CSV summary.');
+  if(!data.has_data){results.classList.add('hidden');status.textContent='No CSV snapshot is saved for this domain yet.';return;}
+  results.classList.remove('hidden');
+  const fmt=value=>value===null||value===undefined?'—':Number(value).toLocaleString();
+  document.getElementById('csv-total').textContent=fmt(data.total_backlinks);
+  document.getElementById('csv-new').textContent=data.new_since_previous===null?'Baseline':fmt(data.new_since_previous);
+  document.getElementById('csv-lost').textContent=data.lost_since_previous===null?'Baseline':fmt(data.lost_since_previous);
+  document.getElementById('csv-domains').textContent=fmt(data.referring_domains);
+  document.getElementById('csv-new-today').textContent=data.newly_detected_today===null?'Need 2 dated reports':fmt(data.newly_detected_today);
+  document.getElementById('csv-first-today').textContent=data.has_first_seen_dates?fmt(data.first_seen_today):'No date column';
+  document.getElementById('csv-crawled-today').textContent=data.last_crawled_header?fmt(data.last_crawled_today):'No date column';
+  document.getElementById('csv-details').textContent=fmt(data.detail_rows);
+  document.getElementById('csv-summary-caption').textContent=
+   'Website: '+data.site+' · Latest upload: '+(data.latest_file||'CSV report')+' · Imported: '+(data.latest_import_at||'time not supplied');
+  const linkResponse=await fetch('/api/backlinks/links?site='+encodeURIComponent(site)+'&limit=500');
+  const links=await linkResponse.json();
+  if(!linkResponse.ok)throw Error(links.detail||'Could not load backlink rows.');
+  document.getElementById('csv-links').innerHTML=links.length?
+   '<table><thead><tr><th>Referring page</th><th>Referring domain</th><th>Target page</th><th>Anchor text</th><th>First seen</th><th>Last crawled</th></tr></thead><tbody>'+
+   links.map(x=>'<tr><td><a href="'+esc(x.source_url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.source_url)+'</a></td><td>'+esc(x.source_domain)+'</td><td><a href="'+esc(x.target_url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.target_url)+'</a></td><td>'+esc(x.anchor_text||'—')+'</td><td>'+esc(x.first_seen_date||'—')+'</td><td>'+esc(x.last_crawled_date||'—')+'</td></tr>').join('')+
+   '</tbody></table>':'<div class="empty">No backlink rows were returned in the latest snapshot.</div>';
+  const history=Array.isArray(data.history)?data.history:[];
+  document.getElementById('csv-history').innerHTML=history.length?
+   '<table><thead><tr><th>Imported</th><th>File</th><th>Unique links</th><th>New</th><th>Lost</th><th>Type</th></tr></thead><tbody>'+
+   history.map(x=>'<tr><td>'+esc(x.imported_at||'')+'</td><td>'+esc(x.file_name||'CSV report')+'</td><td>'+fmt(x.unique_rows)+'</td><td>'+(x.is_baseline?'Baseline':fmt(x.new_since_previous))+'</td><td>'+(x.is_baseline?'Baseline':fmt(x.lost_since_previous))+'</td><td>'+(x.is_baseline?'Initial report':'Comparison')+'</td></tr>').join('')+
+   '</tbody></table>':'<div class="empty">No upload history yet.</div>';
+ }catch(error){
+  status.textContent=error.message||'Could not load the CSV report.';
+ }
+}
+
 async function loadCounts(){let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length}function openTrends(){let q=document.getElementById('trendq').value.trim();if(!q)return alert('Enter a topic.');let c=document.getElementById('trendcountry').value;window.open('https://trends.google.com/trends/explore?geo='+c+'&q='+encodeURIComponent(q),'_blank','noopener')}
 loadCounts();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});
 </script></body></html>
