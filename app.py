@@ -6,7 +6,7 @@ from urllib.parse import quote, urlparse, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from html.parser import HTMLParser
-import json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
+import base64, json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
 from datetime import datetime, date, timezone
 from pathlib import Path
 
@@ -669,7 +669,7 @@ def _openpagescore_get(endpoint: str, params: dict):
     return payload
 
 
-@app.get('/api/backlinks/lookup')
+@app.get('/api/backlinks/opensource')
 def public_backlink_lookup(url: str, limit: int = 100):
     try:
         domain = normalize_site_domain(url)
@@ -755,3 +755,159 @@ def public_backlink_lookup(url: str, limit: int = 100):
     }
     _OPENSCORE_CACHE[domain] = {'cached_at': now, 'data': result}
     return result
+def _dataforseo_target(value: str) -> str:
+    raw = (value or '').strip()
+    if not raw:
+        raise ValueError('Enter a website domain or URL.')
+    candidate = raw if '://' in raw else 'https://' + raw
+    parsed = urlparse(candidate)
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError('Enter a valid public website URL.')
+    host = parsed.hostname.lower().rstrip('.')
+    if host in {'localhost', 'localhost.localdomain'} or host.endswith('.localhost'):
+        raise ValueError('Local addresses are not supported.')
+    try:
+        ip = ipaddress.ip_address(host)
+        if not ip.is_global:
+            raise ValueError('Private or reserved addresses are not supported.')
+    except ValueError as exc:
+        if 'Private or reserved' in str(exc):
+            raise
+        if not re.fullmatch(r'(?=.{1,253}$)[a-z0-9.-]+', host) or '.' not in host:
+            raise ValueError('Enter a valid domain, for example example.com.')
+    if parsed.port and parsed.port not in (80, 443):
+        raise ValueError('Only standard HTTP/HTTPS website URLs are supported.')
+    if parsed.path not in ('', '/') or parsed.query:
+        path = parsed.path or '/'
+        return f'{parsed.scheme}://{host}{path}' + (f'?{parsed.query}' if parsed.query else '')
+    return host[4:] if host.startswith('www.') else host
+
+
+def _dataforseo_request(endpoint: str, payload):
+    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
+    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
+    if not login or not password:
+        raise HTTPException(
+            503,
+            'Live backlink counts are not connected yet. Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render → seo-master-pro → Environment, then redeploy.'
+        )
+    token = base64.b64encode(f'{login}:{password}'.encode('utf-8')).decode('ascii')
+    req = Request(
+        'https://api.dataforseo.com' + endpoint,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Authorization': 'Basic ' + token,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': 'SEO-Master-Pro/1.3'
+        },
+        method='POST'
+    )
+    try:
+        with urlopen(req, timeout=30) as response:
+            response_data = json.loads(response.read(4_000_000).decode('utf-8'))
+    except HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HTTPException(502, 'DataForSEO rejected the API credentials. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render Environment.')
+        if exc.code == 402:
+            raise HTTPException(402, 'The DataForSEO account has insufficient balance or is not enabled for this API.')
+        if exc.code == 429:
+            raise HTTPException(429, 'The DataForSEO API rate limit was reached. Try again shortly.')
+        raise HTTPException(502, f'DataForSEO returned HTTP {exc.code}.')
+    except (URLError, TimeoutError, socket.timeout):
+        raise HTTPException(502, 'Could not reach DataForSEO. Try again shortly.')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(502, 'DataForSEO returned an unreadable response.')
+    if not isinstance(response_data, dict):
+        raise HTTPException(502, 'DataForSEO returned an unexpected response.')
+    if response_data.get('status_code') != 20000:
+        raise HTTPException(502, str(response_data.get('status_message') or 'DataForSEO request failed.')[:500])
+    tasks = response_data.get('tasks') or []
+    if not tasks:
+        raise HTTPException(502, 'DataForSEO returned no task result.')
+    task = tasks[0]
+    if task.get('status_code') != 20000:
+        raise HTTPException(502, str(task.get('status_message') or 'DataForSEO task failed.')[:500])
+    results = task.get('result') or []
+    result = results[0] if results and isinstance(results[0], dict) else {}
+    try:
+        cost = float(task.get('cost') or 0)
+    except (TypeError, ValueError):
+        cost = 0.0
+    return result, cost
+
+
+@app.get('/api/backlinks/lookup')
+def paid_backlink_lookup(url: str):
+    try:
+        target = _dataforseo_target(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    summary, summary_cost = _dataforseo_request(
+        '/v3/backlinks/summary/live',
+        [{
+            'target': target,
+            'include_subdomains': True,
+            'backlinks_status_type': 'live',
+            'internal_list_limit': 10
+        }]
+    )
+    today_utc = datetime.now(timezone.utc).date()
+    date_to = today_utc.isoformat()
+    date_from = (today_utc - __import__('datetime').timedelta(days=2)).isoformat()
+    daily, daily_cost = _dataforseo_request(
+        '/v3/backlinks/timeseries_new_lost_summary/live',
+        [{
+            'target': target,
+            'date_from': date_from,
+            'date_to': date_to,
+            'group_range': 'day'
+        }]
+    )
+    items = daily.get('items') or []
+    if not isinstance(items, list):
+        items = []
+    daily_by_date = {}
+    for item in items:
+        if isinstance(item, dict):
+            day = str(item.get('date') or '')[:10]
+            if day:
+                daily_by_date[day] = item
+    today_item = daily_by_date.get(date_to)
+    latest_reported_date = max(daily_by_date.keys()) if daily_by_date else None
+    latest_item = daily_by_date.get(latest_reported_date) if latest_reported_date else None
+
+    def metric_int(obj, key):
+        value = obj.get(key) if isinstance(obj, dict) else None
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        'ok': True,
+        'provider': 'DataForSEO Backlinks API',
+        'target': summary.get('target') or target,
+        'scope': 'domain_with_subdomains',
+        'total_live_backlinks': metric_int(summary, 'backlinks'),
+        'referring_domains': metric_int(summary, 'referring_domains'),
+        'referring_pages': metric_int(summary, 'referring_pages'),
+        'new_backlinks_today': metric_int(today_item, 'new_backlinks'),
+        'lost_backlinks_today': metric_int(today_item, 'lost_backlinks'),
+        'new_referring_domains_today': metric_int(today_item, 'new_referring_domains'),
+        'lost_referring_domains_today': metric_int(today_item, 'lost_referring_domains'),
+        'daily_date_utc': date_to if today_item else None,
+        'daily_data_available_today': today_item is not None,
+        'latest_reported_date_utc': latest_reported_date,
+        'latest_reported_new_backlinks': metric_int(latest_item, 'new_backlinks'),
+        'latest_reported_lost_backlinks': metric_int(latest_item, 'lost_backlinks'),
+        'daily_note': 'These are links DataForSEO first detected in its index on this UTC date. This is a discovery date, not proof of the exact date a site owner published the link.',
+        'daily_unavailable_note': 'DataForSEO has not returned a daily row for the current UTC date yet. The latest reported date is shown separately; this does not mean zero new backlinks.',
+        'data_fetched_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'request_cost_usd': round(summary_cost + daily_cost, 6),
+        'request_cost_summary_usd': round(summary_cost, 6),
+        'request_cost_daily_usd': round(daily_cost, 6),
+        'source_note': 'DataForSEO live backlink index. Counts reflect the provider index and may differ from Ahrefs or other crawlers.'
+    }
+

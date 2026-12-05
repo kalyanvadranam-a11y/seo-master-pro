@@ -1,42 +1,51 @@
 # SEO Master Pro — Deployment and API
 
 ## Runtime
-
-FastAPI serves the frontend at `/` and JSON APIs under `/api`.
-- Docker runtime: `Dockerfile`
-- Port: `$PORT` (defaults to 8000)
+- FastAPI frontend: `/`
 - Health check: `GET /api/health`
+- Docker port: `$PORT` (default 8000)
 - Render Blueprint: `render.yaml`
 
-## URL-only backlink lookup
+## Live backlink lookup
 
-`GET /api/backlinks/lookup?url=example.com&limit=100`
+`GET /api/backlinks/lookup?url=example.com`
 
-No API key, CSV upload or site ownership verification is required. The response includes:
-- `referring_domains_12_months`: distinct referring domains over the last four Common Crawl releases (~12 months).
-- `referring_domains_latest_release`: distinct referring domains in the newest release.
-- `referring_domains`: rows containing the referring domain, scores and `last_seen` release.
-- `daily_counts_available=false`, `new_backlinks_today=null`, `individual_backlinks_total=null`.
+Requires server-side environment variables:
+- `DATAFORSEO_LOGIN`
+- `DATAFORSEO_PASSWORD`
 
-### Important limits
+The endpoint calls:
+- `POST /v3/backlinks/summary/live` with `backlinks_status_type=live`.
+- `POST /v3/backlinks/timeseries_new_lost_summary/live` with `group_range=day` for the current UTC day and two preceding days.
 
-OpenPageScore's graph is domain-level. One row means at least one connection between two domains; it is not a count of page-level hyperlinks. The source does not supply individual referring-page URLs, anchor text, a count of all individual backlinks, or daily link-created dates. The graph is refreshed quarterly from Common Crawl and is a sample of the web, not a complete commercial index. “Not available” means the source does not supply the metric, not zero.
+Response metrics:
+- `total_live_backlinks`: current live backlinks in the provider's index.
+- `referring_domains`, `referring_pages`.
+- `new_backlinks_today`, `lost_backlinks_today`.
+- `new_referring_domains_today`, `lost_referring_domains_today`.
+- `daily_data_available_today`, `daily_date_utc`.
+- `request_cost_usd`: combined provider-reported cost for the two calls.
 
-Sources:
-- https://openpagescore.com/api
-- https://openpagescore.com/methodology
+Daily new backlinks are links first detected by the provider on that UTC day, not confirmed publication timestamps. The current day's row may not be ready; missing data is returned as null and shown as “Not reported yet,” never as zero.
+
+Provider pricing is pay-as-you-go. Every user-initiated lookup can incur charges. The app returns and displays the provider's actual reported cost. Do not publish the API login/password in the repository or browser: configure them only in Render Environment.
+
+Official docs:
+- https://docs.dataforseo.com/v3/backlinks/summary/live/
+- https://docs.dataforseo.com/v3/backlinks/timeseries_new_lost_summary/live/
+- https://dataforseo.com/pricing/backlinks/backlinks
+
+## Free alternative
+
+`GET /api/backlinks/opensource?url=example.com` is retained for OpenPageScore / Common Crawl domain-level referring-domain data only. It cannot provide total page-level backlinks or daily new/lost counts.
 
 ## Other features
-
-- Google Autocomplete keyword suggestions with country and language options.
-- On-page SEO checklist for public HTML pages.
+- Google Autocomplete keyword suggestions.
+- On-page SEO checklist.
 - Competitor page inspection.
-- Saved research reports in SQLite.
-- CSV export of keyword research from the browser.
-- Google Trends exploration links.
-
-Monthly search volume, CPC and true keyword difficulty require an authorized keyword-data provider.
+- Saved research in SQLite.
+- CSV keyword export.
+- Google Trends links.
 
 ## Free hosting caveat
-
-Render Free services may spin down after inactivity and use an ephemeral filesystem. SQLite saved research can be lost after restart or redeploy. Use persistent storage or managed PostgreSQL for durable saved reports.
+Render Free services may spin down after inactivity and use an ephemeral filesystem. SQLite saved research can be lost after restart or redeploy. Use persistent storage or managed PostgreSQL for durable research history.

@@ -8,35 +8,33 @@
 <section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Check the visible HTML signals of a public webpage.</div></div></div><div class="card"><div class="paneltitle">Audit a website page</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="competitor" class="page hidden"><div class="pagehead"><div><div class="eyebrow">COMPETITIVE INTELLIGENCE</div><div class="h1">Competitor Research</div><div class="sub">Inspect a competitor URL and review its on-page SEO signals.</div></div></div><div class="card"><div class="paneltitle">Analyze competitor page</div><div class="formrow"><input id="compurl" class="field grow" placeholder="https://competitor.com/page"><button class="btn" onclick="runCompetitor()">Analyze competitor</button></div><div class="status" id="compstatus"></div></div><div id="compresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="backlinks" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">BACKLINK COUNTS &amp; LINK PROFILE</div><div class="h1">Backlink Checker</div><div class="sub">Enter a website URL to see referring-domain counts and the latest available crawl data.</div></div></div>
+<div class="pagehead"><div><div class="eyebrow">LIVE BACKLINK INTELLIGENCE</div><div class="h1">Backlink Checker</div><div class="sub">Check total live backlinks and daily newly discovered/lost links for any domain or URL.</div></div></div>
 <div class="card">
 <div class="paneltitle">Check any website</div>
-<div class="sub">Enter a domain or full URL. No CSV upload, account, or API key is required.</div>
+<div class="sub">Enter a domain, subdomain or page URL. No website ownership verification is required.</div>
 <div class="formrow"><input id="backlink-url" class="field grow" placeholder="example.com or https://example.com/page" autocomplete="url" onkeydown="if(event.key==='Enter')runBacklinkCheck()"><button id="backlink-check-btn" class="btn" onclick="runBacklinkCheck()">Check backlinks</button></div>
 <div class="status" id="backlink-status"></div>
-<div class="backlink-help"><b>Free source: OpenPageScore / Common Crawl</b><br>The source counts distinct referring domains in its public web graph. One referring domain can contain many individual hyperlinks. This free graph updates quarterly, not daily, and is a sample of the web rather than a complete Ahrefs-style backlink index.</div>
+<div class="backlink-help"><b>Data source: DataForSEO live backlink index</b><br>This feature requires DataForSEO API credentials configured securely in Render Environment. API usage is pay-as-you-go; the actual charge for each check is shown with the results. Daily new/lost counts are based on the provider's discovery date in UTC, not proof of the exact date a link was published.</div>
 </div>
 <div id="backlink-results" class="hidden">
 <div class="backlink-metrics">
-<div class="card"><div class="iconbox">◎</div><div class="metric" id="bl-referring">—</div><div class="metriclabel">Referring domains · last 12 months</div></div>
-<div class="card"><div class="iconbox">◷</div><div class="metric" id="bl-latest-release">—</div><div class="metriclabel">Referring domains · latest release</div></div>
-<div class="card"><div class="iconbox">↗</div><div class="metric" id="bl-total-links">Not reported</div><div class="metriclabel">Individual backlinks (page-level links)</div></div>
-<div class="card"><div class="iconbox">＋</div><div class="metric" id="bl-today">Not available</div><div class="metriclabel">New backlinks today</div></div>
+<div class="card"><div class="iconbox">↗</div><div class="metric" id="bl-total-links">—</div><div class="metriclabel">Total live backlinks</div></div>
+<div class="card"><div class="iconbox">＋</div><div class="metric" id="bl-today-new">—</div><div class="metriclabel">New backlinks detected today</div></div>
+<div class="card"><div class="iconbox">−</div><div class="metric" id="bl-today-lost">—</div><div class="metriclabel">Lost backlinks detected today</div></div>
+<div class="card"><div class="iconbox">◎</div><div class="metric" id="bl-referring">—</div><div class="metriclabel">Referring domains</div></div>
+</div>
+<div class="backlink-metrics" style="margin-top:15px">
+<div class="card"><div class="metric" id="bl-referring-pages">—</div><div class="metriclabel">Referring pages</div></div>
+<div class="card"><div class="metric" id="bl-new-domains">—</div><div class="metriclabel">New referring domains today</div></div>
+<div class="card"><div class="metric" id="bl-lost-domains">—</div><div class="metriclabel">Lost referring domains today</div></div>
+<div class="card"><div class="metric" id="bl-daily-date">—</div><div class="metriclabel">Daily data date (UTC)</div></div>
 </div>
 <div class="card" style="margin-top:15px">
-<div class="pagehead" style="margin-bottom:12px"><div><div class="paneltitle">Referring domains</div><div class="sub" id="backlink-release">Domains with at least one observed link to this website</div></div></div>
-<div id="backlink-table" class="tablewrap"><div class="empty">Run a check to see referring domains.</div></div>
+<div class="paneltitle">Data source and cost</div>
+<div class="sub" id="backlink-cost">Actual API cost will appear after a successful check.</div>
 <div class="backlink-meta" id="backlink-source-note"></div>
+<div class="backlink-help" id="backlink-daily-note"></div>
 </div>
-<div class="card" style="margin-top:15px">
-<div class="paneltitle">Domain authority indicators</div>
-<div class="backlink-metrics">
-<div><div class="metric" id="bl-openpage">—</div><div class="metriclabel">OpenPageScore (0–100)</div></div>
-<div><div class="metric" id="bl-pagerank">—</div><div class="metriclabel">Common Crawl PageRank Score</div></div>
-<div><div class="metric" id="bl-priority">—</div><div class="metriclabel">Crawl Priority</div></div>
-</div>
-</div>
-<div class="backlink-help" id="backlink-daily-note" style="margin-top:12px"></div>
 </div>
 </section><section id="saved" class="page hidden"><div class="pagehead"><div><div class="eyebrow">YOUR LIBRARY</div><div class="h1">Saved Research</div><div class="sub">Your saved keyword lists and audit reports, stored in the local database.</div></div><button class="btn secondary" onclick="loadSaved()">Refresh</button></div><div class="card"><div id="savedlist" class="empty">Loading saved research…</div></div></section>
 <section id="trends" class="page hidden"><div class="pagehead"><div><div class="eyebrow">SEARCH INTEREST</div><div class="h1">Trends & Insights</div><div class="sub">Explore search-interest patterns using Google's public Trends interface.</div></div></div><div class="card"><div class="paneltitle">Explore Google Trends</div><div class="sub">Enter a topic to open a Google Trends exploration for your selected market. Trends data is normalized interest over time, not absolute search volume.</div><div class="formrow"><input id="trendq" class="field grow" placeholder="e.g. electric cars"><select id="trendcountry" class="field"><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><button class="btn" onclick="openTrends()">Explore trends ↗</button></div><div class="hint">Google Trends opens in a new tab. This app does not scrape or fabricate trend values.</div></div></section>
@@ -58,44 +56,30 @@ async function runBacklinkCheck(){
  const button=document.getElementById("backlink-check-btn");
  const results=document.getElementById("backlink-results");
  if(!url){status.textContent="Enter a domain or website URL first.";input.focus();return;}
- button.disabled=true;button.textContent="Checking…";status.textContent="Looking up referring-domain counts…";results.classList.add("hidden");
+ button.disabled=true;button.textContent="Checking…";status.textContent="Requesting live backlink totals and daily discovery counts…";results.classList.add("hidden");
  try{
-  const response=await fetch("/api/backlinks/lookup?url="+encodeURIComponent(url)+"&limit=1000");
+  const response=await fetch("/api/backlinks/lookup?url="+encodeURIComponent(url));
   const data=await response.json();
   if(!response.ok)throw Error(data.detail||data.message||"Backlink lookup failed.");
   const count=value=>value===null||value===undefined||value===""?"Not reported":Number(value).toLocaleString();
-  const score=value=>value===null||value===undefined||value===""?"—":Number(value).toFixed(1);
-  document.getElementById("bl-referring").textContent=count(data.referring_domains_12_months ?? data.referring_domains_total);
-  document.getElementById("bl-latest-release").textContent=count(data.referring_domains_latest_release);
-  document.getElementById("bl-total-links").textContent=data.individual_backlinks_total===null?"Not reported":count(data.individual_backlinks_total);
-  document.getElementById("bl-today").textContent=data.new_backlinks_today===null?"Not available":count(data.new_backlinks_today);
-  document.getElementById("bl-openpage").textContent=score(data.openpage_score);
-  document.getElementById("bl-pagerank").textContent=score(data.pagerank_score);
-  document.getElementById("bl-priority").textContent=score(data.crawl_priority);
-  const release=data.data_release||"latest available release";
-  const periods=(data.periods||[]).join(", ");
-  document.getElementById("backlink-release").textContent="Website: "+data.domain+" · latest Common Crawl release: "+release+(periods?" · 12-month periods: "+periods:"");
-  const rows=data.referring_domains||[];
-  const table=document.getElementById("backlink-table");
-  table.innerHTML=rows.length
-   ? "<table><thead><tr><th>Referring domain</th><th>Last seen in release</th><th>OpenPageScore</th></tr></thead><tbody>"+rows.map(row=>{
-      const domain=String(row.domain||"");
-      const valid=/^[a-z0-9.-]+$/i.test(domain);
-      const link=valid?"<a href=\"https://"+esc(domain)+"\" target=\"_blank\" rel=\"noopener noreferrer\">"+esc(domain)+"</a>":esc(domain);
-      return "<tr><td>"+link+"</td><td>"+esc(row.last_seen||"—")+"</td><td>"+score(row.openpage_score)+"</td></tr>";
-    }).join("")+"</tbody></table>"
-   : "<div class=\"empty\">No referring domains were returned in the available public releases.</div>";
-  document.getElementById("backlink-source-note").textContent="Showing "+count(data.referring_domains_returned)+" referring domains in the returned list (maximum 1,000). A referring domain is one domain-to-domain relationship, not the number of individual backlinks or page URLs. Source: OpenPageScore / Common Crawl.";
-  document.getElementById("backlink-daily-note").textContent=data.daily_count_note||"Daily new-backlink counts are not supplied by this quarterly source. 'Not available' does not mean zero backlinks. To measure actual new links by day, the site needs a continuously refreshed crawler or a separate provider that supplies date-stamped link records.";
-  input.value=data.query||url;
+  const usd=value=>value===null||value===undefined?"Not reported":"$"+Number(value).toFixed(5);
+  document.getElementById("bl-total-links").textContent=count(data.total_live_backlinks);
+  document.getElementById("bl-today-new").textContent=data.daily_data_available_today?count(data.new_backlinks_today):"Not reported yet";
+  document.getElementById("bl-today-lost").textContent=data.daily_data_available_today?count(data.lost_backlinks_today):"Not reported yet";
+  document.getElementById("bl-referring").textContent=count(data.referring_domains);
+  document.getElementById("bl-referring-pages").textContent=count(data.referring_pages);
+  document.getElementById("bl-new-domains").textContent=data.daily_data_available_today?count(data.new_referring_domains_today):"Not reported yet";
+  document.getElementById("bl-lost-domains").textContent=data.daily_data_available_today?count(data.lost_referring_domains_today):"Not reported yet";
+  document.getElementById("bl-daily-date").textContent=data.daily_date_utc||data.latest_reported_date_utc||"Pending";
+  document.getElementById("backlink-cost").textContent="DataForSEO charge for this check: "+usd(data.request_cost_usd)+" (summary: "+usd(data.request_cost_summary_usd)+"; daily history: "+usd(data.request_cost_daily_usd)+"). This amount is returned by the provider.";
+  document.getElementById("backlink-source-note").textContent=data.source_note+" · Target: "+data.target+" · fetched: "+data.data_fetched_at_utc;
+  document.getElementById("backlink-daily-note").textContent=data.daily_data_available_today?data.daily_note:data.daily_unavailable_note+" Latest available day: "+(data.latest_reported_date_utc||"none returned")+".";
+  input.value=data.target||url;
   localStorage.setItem("seoMasterProBacklinkUrl",url);
   results.classList.remove("hidden");
-  status.textContent=data.cached?"Backlink counts loaded (cached result).":"Backlink counts loaded.";
- }catch(error){
-  status.textContent=error.message;
- }finally{
-  button.disabled=false;button.textContent="Check backlinks";
- }
+  status.textContent="Live backlink summary retrieved.";
+ }catch(error){status.textContent=error.message;}
+ finally{button.disabled=false;button.textContent="Check backlinks";}
 }
 async function loadCounts(){let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length}function openTrends(){let q=document.getElementById('trendq').value.trim();if(!q)return alert('Enter a topic.');let c=document.getElementById('trendcountry').value;window.open('https://trends.google.com/trends/explore?geo='+c+'&q='+encodeURIComponent(q),'_blank','noopener')}
 loadCounts();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});

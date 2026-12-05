@@ -1,26 +1,38 @@
 # SEO Master Pro
 
-SEO keyword research, website audit and backlink research workspace built with FastAPI, HTML/CSS/JavaScript and SQLite.
+SEO keyword research, website audit and live backlink research workspace built with FastAPI, HTML/CSS/JavaScript and SQLite.
 
-## URL-only Backlink Checker
+## Live Backlink Checker (DataForSEO)
 
-Paste any domain or full website URL into Backlink Checker. No CSV upload, API key or site verification is required.
+The Backlink Checker accepts a domain, subdomain or page URL and retrieves:
+- Total live backlinks.
+- Referring domains and referring pages.
+- New backlinks detected in the current UTC day.
+- Lost backlinks detected in the current UTC day.
+- New/lost referring domains for the current UTC day.
+- Actual API cost returned by DataForSEO for each check.
 
-The free checker uses OpenPageScore's public API, based on Common Crawl's domain-level web graph. It shows:
-- **Referring domains (last 12 months):** distinct linking domains across the last four non-overlapping releases.
-- **Referring domains (latest release):** distinct linking domains in the newest quarterly release.
-- **Top referring domains:** domain, last-seen release and score.
-- **Domain authority indicators:** OpenPageScore, Common Crawl PageRank Score and Crawl Priority.
+### Required provider setup
 
-### Important metric definitions
+The live checker requires a DataForSEO account and API credentials. Create an account at https://app.dataforseo.com/ and open API Access to obtain the API login and password. The provider advertises a small trial credit; requests after the credit is used are billed pay-as-you-go. Check current pricing before enabling it: https://dataforseo.com/pricing/backlinks/backlinks
 
-A referring domain is a domain-to-domain relationship: one source domain with at least one link to the target domain. It is **not** a count of individual hyperlinks or source page URLs. The public graph does not provide an exact total number of page-level backlinks or anchor text, so those metrics are labelled “Not reported”.
+In Render, open the `seo-master-pro` service → **Environment** and add:
+- `DATAFORSEO_LOGIN`
+- `DATAFORSEO_PASSWORD`
 
-### Daily counts are not available
+Set the values to the API login/password from DataForSEO (not the normal website sign-in password). These credentials stay in server-side environment variables and are not placed in the browser or committed to GitHub.
 
-OpenPageScore imports a new Common Crawl graph quarterly. It cannot reliably say how many backlinks were created today or provide a daily new-backlink count. The app displays “Not available” rather than showing a false zero. Daily new-link monitoring requires a continuously refreshed backlink crawler or a separate provider that returns dated page-level link records.
+### Meaning of “new backlinks today”
 
-Source: https://openpagescore.com/api and https://openpagescore.com/methodology
+DataForSEO's daily time series reports backlinks its crawler/index first detected during each UTC day. This is a provider-discovery date, not proof that the site owner published the link on that date. The current day's data may not be available immediately; when it is missing, the UI displays “Not reported yet,” not zero.
+
+The total backlink count is the provider's current **live** index count. Counts can differ from Ahrefs, Semrush and other crawlers because their indexes and link-status rules differ.
+
+The checker makes two paid provider calls per lookup: live summary and daily new/lost time series. The actual provider-reported charge for each response is displayed in the results.
+
+## Free public link-graph alternative
+
+`GET /api/backlinks/opensource?url=example.com` returns OpenPageScore / Common Crawl domain-level referring-domain data. It does not return individual backlink totals or daily link changes.
 
 ## Other features
 
