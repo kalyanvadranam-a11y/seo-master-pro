@@ -106,7 +106,7 @@
 </div>
 </section>
 <section id="linkbuilding" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">LIVE BACKLINK PROSPECT DISCOVERY</div><div class="h1">Backlink Finder</div><div class="sub">Paste any website URL, choose the kind of backlinks you want to explore, and get relevant website links.</div></div><span class="pill green">No campaign setup</span></div>
+<div class="pagehead"><div><div class="eyebrow">FREE-FIRST BACKLINK PROSPECT DISCOVERY</div><div class="h1">Backlink Finder</div><div class="sub">Paste any website URL, choose the kind of backlinks you want to explore, and get relevant website links.</div></div><span class="pill green">No DataForSEO calls</span></div>
 <div class="card">
  <div class="paneltitle">1. Enter the website you want backlinks for</div>
  <div class="formrow"><input id="direct-backlink-url" class="field grow" type="url" placeholder="https://example.com" autocomplete="url"></div>
@@ -135,7 +135,7 @@
   <input id="direct-backlink-topic" class="field grow" maxlength="180" placeholder="Optional industry / keyword (auto-detected if blank)">
   <button id="direct-backlink-search" class="btn" onclick="findDirectBacklinks()">Find backlink websites</button>
  </div>
- <div class="hint">Up to 10 relevant organic website results per search. The provider charge is displayed with the results.</div>
+ <div class="hint">Up to 10 public web results per search. Uses free DuckDuckGo search by default; optional SerpApi can be enabled with an owner API key.</div>
  <div class="status" id="direct-backlink-status" aria-live="polite"></div>
 </div>
 <div class="card" style="margin-top:15px">
@@ -262,7 +262,7 @@ async function findDirectBacklinks(){
  if(!url){status.textContent='Paste the website URL first.';document.getElementById('direct-backlink-url').focus();return;}
  let parsed;try{parsed=new URL(url);}catch(_){status.textContent='Enter a complete website URL beginning with https://';return;}
  if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
- button.disabled=true;button.textContent='Searching…';status.textContent='Finding relevant websites from live Google search results…';
+ button.disabled=true;button.textContent='Searching…';status.textContent='Finding relevant websites from public web search…';
  resultBox.innerHTML='<div class="empty">Searching backlink opportunities…</div>';
  try{
   const query='/api/backlink-prospects/direct?url='+encodeURIComponent(parsed.toString())+
@@ -277,7 +277,7 @@ async function findDirectBacklinks(){
    resultBox.innerHTML='<div class="empty">No matching organic results were returned. Try another backlink type or a more specific industry keyword.</div>';
   }else{
    const savedUrls=new Set();try{JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]').forEach(x=>savedUrls.add(x.url+'|'+x.target));}catch(_){}
-   resultBox.innerHTML='<div class="backlink-meta">Found '+directBacklinkResults.length+' website results · '+esc(data.provider)+' · Provider charge: $'+Number(data.provider_cost_usd||0).toFixed(5)+'</div>'+
+   resultBox.innerHTML='<div class="backlink-meta">Found '+directBacklinkResults.length+' website results · '+esc(data.provider)+' · Usage: '+(data.provider_cost_note||'No DataForSEO request')+'</div>'+
     '<div class="backlink-help">'+esc(data.notice)+'</div>'+
     '<div class="tablewrap"><table><thead><tr><th>#</th><th>Website / page</th><th>Opportunity</th><th>Action</th></tr></thead><tbody>'+
     directBacklinkResults.map((item,index)=>{
