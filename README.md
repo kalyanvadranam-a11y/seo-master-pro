@@ -12,15 +12,16 @@ The app does not send paid DataForSEO requests. DataForSEO credentials are not r
 - Search volume, CPC and keyword difficulty are not fabricated.
 
 ### Backlink prospect discovery
-- Uses free public DuckDuckGo HTML search by default to find potential publisher websites.
-- An optional SerpApi Google Search key can be configured on the server as `SERPAPI_API_KEY`. SerpApi currently advertises a limited free tier; usage and any billing depend on the account plan attached to the key.
+- Uses public DuckDuckGo HTML/Lite search without an API key.
+- If DuckDuckGo is unavailable or challenged, the app tries a public Bing RSS search feed.
+- An optional SerpApi Google Search key can be configured on the server as `SERPAPI_API_KEY`. SerpApi advertises a limited free tier; usage and any billing depend on the account plan attached to the key.
 - Results are possible websites to review, not confirmed backlinks or placements.
 - The app does not publish or submit links automatically.
 
 ### Backlink profile data
 - Public backlink lookup uses OpenPageScore / Common Crawl free domain-level link graph data.
 - It reports referring-domain graph signals from crawl releases, not complete individual backlink totals, referring pages, or daily new/lost link events.
-- The Bing Webmaster API scan can retrieve data for a website that is verified in the Bing Webmaster account. The API key is supplied per scan and is not saved to the server database.
+- The Bing Webmaster JSON/HTTP API scan can retrieve data for a website verified in the Bing Webmaster account. The API key is supplied per scan and is not saved to the server database.
 - CSV import is available for backlink exports from Google Search Console or other tools.
 
 ### Other features
@@ -32,11 +33,11 @@ The app does not send paid DataForSEO requests. DataForSEO credentials are not r
 
 ## Optional SerpApi setup
 
-To use structured Google organic search results instead of the free DuckDuckGo fallback, create a SerpApi account and set the key as a server-side Render environment variable:
+To use structured Google organic results instead of the free public search providers, create a SerpApi account and set the key as a server-side Render environment variable:
 
 - `SERPAPI_API_KEY`
 
-Do not put this key in the browser or commit it to GitHub. The app automatically uses the free DuckDuckGo search when the key is absent or SerpApi is unavailable. SerpApi usage is subject to the plan associated with the supplied account key.
+Do not put this key in the browser or commit it to GitHub. The app automatically falls back to DuckDuckGo and Bing RSS when the key is absent or SerpApi is unavailable. SerpApi usage is subject to the plan associated with the supplied account key.
 
 ## Deployment
 
