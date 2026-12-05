@@ -20,15 +20,19 @@ jobs:
           BASE="https://seo-master-pro-4ig.onrender.com"
           echo "Testing Render service: $BASE"
           HEALTH_OK=0
-          for attempt in $(seq 1 8); do
-            CODE=$(curl -L -sS --max-time 25 -o /tmp/health.json -w "%{http_code}" "$BASE/api/health" 2>/tmp/curl.err)
+          for attempt in $(seq 1 5); do
+            CODE=$(curl -L -sS --max-time 12 -o /tmp/health.json -w "%{http_code}" "$BASE/api/health" 2>/tmp/curl.err)
             BODY=$(cat /tmp/health.json 2>/dev/null)
             echo "Health attempt $attempt: HTTP ${CODE:-000} body: ${BODY:0:250}"
             if [ "$CODE" = "200" ] && echo "$BODY" | grep -q '"ok"[[:space:]]*:[[:space:]]*true'; then
               HEALTH_OK=1
               break
             fi
-            sleep 15
+            if [ "$CODE" = "404" ]; then
+              echo "Health endpoint returned 404; stopping retries and collecting all route responses."
+              break
+            fi
+            sleep 10
           done
 
           echo ""
