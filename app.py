@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, HttpUrl
@@ -6,7 +6,7 @@ from urllib.parse import quote, urlparse, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from html.parser import HTMLParser
-import base64, json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
+import base64, hmac, json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
 from datetime import datetime, date, timezone
 from pathlib import Path
 
@@ -838,7 +838,12 @@ def _dataforseo_request(endpoint: str, payload):
 
 
 @app.get('/api/backlinks/lookup')
-def paid_backlink_lookup(url: str):
+def paid_backlink_lookup(url: str, x_backlink_access_key: str = Header(default='')):
+    expected_access_key = (os.environ.get('BACKLINK_ACCESS_KEY') or '').strip()
+    if not expected_access_key:
+        raise HTTPException(503, 'The private workspace key is not configured. Add BACKLINK_ACCESS_KEY in Render Environment.')
+    if not x_backlink_access_key or not hmac.compare_digest(x_backlink_access_key, expected_access_key):
+        raise HTTPException(403, 'Enter the correct private workspace key to use the paid backlink checker.')
     try:
         target = _dataforseo_target(url)
     except ValueError as exc:

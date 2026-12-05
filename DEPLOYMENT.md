@@ -13,6 +13,7 @@
 Requires server-side environment variables:
 - `DATAFORSEO_LOGIN`
 - `DATAFORSEO_PASSWORD`
+- `BACKLINK_ACCESS_KEY` (a private passcode you create)
 
 The endpoint calls:
 - `POST /v3/backlinks/summary/live` with `backlinks_status_type=live`.
@@ -28,7 +29,7 @@ Response metrics:
 
 Daily new backlinks are links first detected by the provider on that UTC day, not confirmed publication timestamps. The current day's row may not be ready; missing data is returned as null and shown as “Not reported yet,” never as zero.
 
-Provider pricing is pay-as-you-go. Every user-initiated lookup can incur charges. The app returns and displays the provider's actual reported cost. Do not publish the API login/password in the repository or browser: configure them only in Render Environment.
+Provider pricing is pay-as-you-go. Every user-initiated lookup can incur charges. The app returns and displays the provider's actual reported cost. Do not publish the API login/password or workspace passcode in the repository. Configure all three values only in Render Environment. The browser sends the workspace passcode in the `X-Backlink-Access-Key` header; DataForSEO credentials remain server-side.
 
 Official docs:
 - https://docs.dataforseo.com/v3/backlinks/summary/live/

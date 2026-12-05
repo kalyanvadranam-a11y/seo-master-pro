@@ -19,8 +19,9 @@ The live checker requires a DataForSEO account and API credentials. Create an ac
 In Render, open the `seo-master-pro` service → **Environment** and add:
 - `DATAFORSEO_LOGIN`
 - `DATAFORSEO_PASSWORD`
+- `BACKLINK_ACCESS_KEY` (a private passcode you create for your SEO Master Pro workspace)
 
-Set the values to the API login/password from DataForSEO (not the normal website sign-in password). These credentials stay in server-side environment variables and are not placed in the browser or committed to GitHub.
+Set the values to the API login/password from DataForSEO (not the normal website sign-in password). The DataForSEO credentials stay in server-side environment variables and are not placed in the browser or committed to GitHub. The workspace passcode is required by the public API route to reduce the risk of visitors consuming your paid API balance. Enter it in Backlink Checker; optionally save it only in your own browser.
 
 ### Meaning of “new backlinks today”
 
