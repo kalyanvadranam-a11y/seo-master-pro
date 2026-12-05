@@ -2,15 +2,39 @@
 
 SEO keyword research, website audit and backlink tracking workspace built with FastAPI, HTML/CSS/JavaScript and SQLite.
 
-## Public deployment
-This repository includes `render.yaml` and a Dockerfile. Connect the repository to Render and create a Blueprint to deploy the service. The application serves its frontend at `/`; the health endpoint is `/api/health`.
+## Backlink Tracker — paste a website URL
 
-## Backlink Tracker
-Open **Backlink Tracker**, enter a domain, and upload a page-level backlink CSV (for example, an export from Google Search Console's Links report). The first upload is a baseline. Upload later reports to compare backlinks with the previous snapshot and track newly observed and no-longer-listed links, referring domains and upload history.
+The Backlink Tracker now supports direct backlink lookups through the Bing Webmaster Tools JSON API. You do not need to upload a CSV for this workflow.
 
-Important: counts are limited to the source report. Google Search Console's Links report is a sample, not a comprehensive backlink index. The daily/monthly new counts show when this tracker first observed links across successive uploads; they do not prove the exact link creation date. `Last crawled` means the referring page's crawl date, not when the backlink was created.
+1. Add and verify your website in Bing Webmaster Tools: https://www.bing.com/webmasters/
+2. In Bing Webmaster Tools, open **Settings → API Access → Generate API Key**.
+3. In SEO Master Pro, open **Backlink Tracker**, paste the site URL, enter the Bing API key, and click **Find backlinks**.
+4. Save the API key in the browser if you want to reuse it. The key is sent to the app only for the scan request and is not stored in the server database.
+5. Run another scan later to compare the latest observed links with the earlier scan. CSV import remains available as an optional alternative.
 
-Keyword autocomplete suggestions do not provide verified monthly search volume, CPC or keyword difficulty. These metrics require an authorized data provider; this free-first app does not invent them.
+### Coverage and date limitations
+
+- The Bing API key only returns sites registered and verified in that Bing Webmaster Tools account. It does not provide arbitrary competitor backlink data.
+- Bing's backlink data is a partial view of its link index, not a complete list of every backlink on the internet.
+- Daily and monthly "newly detected" totals mean the tracker first observed a link between scans. They do not prove the exact date the link was created.
+- The API's link-details response does not supply the backlink creation date or the referring page's last-crawled date; the UI marks unavailable fields as not provided.
+- If a scan is incomplete, the tracker avoids treating absent rows as lost backlinks.
+
+## Other features
+
+- Google Autocomplete keyword suggestions with country and language options.
+- On-page SEO checklist for public HTML pages.
+- Competitor page inspection.
+- Saved research reports in SQLite.
+- CSV export from the browser.
+- Google Trends exploration links.
+
+Keyword autocomplete suggestions are search phrase ideas, not verified monthly search volume. Monthly volume, CPC and true keyword difficulty require an authorized data provider; the app does not invent these figures.
+
+## Deploy publicly
+
+The repository includes `render.yaml` and a Dockerfile. Connect the repository to Render and create a Blueprint, or deploy it as a Docker Web Service. The app serves the frontend at `/` and the health endpoint at `/api/health`.
 
 ## Free hosting note
-The Render free service may sleep during inactivity and has an ephemeral filesystem. SQLite history can be lost on restart or redeploy; use persistent storage or a managed database for durable records.
+
+Render Free services may sleep after inactivity and their local filesystem is ephemeral. SQLite scan history can be lost on restart or redeploy. For durable daily/monthly history, configure persistent storage or move the database to a managed PostgreSQL service.
