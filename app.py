@@ -890,6 +890,13 @@ def paid_backlink_lookup(url: str, request: FastAPIRequest):
             'total_live_backlinks': None,
             'referring_domains': latest_domains,
             'referring_domains_12_months': twelve_month_domains,
+            # Show the actual domain sample returned by the free quarterly graph.
+            # These are referring domains, not individual backlink URLs.
+            'referring_domain_samples': free.get('referring_domains', [])[:100],
+            'openpage_score': free.get('openpage_score'),
+            'pagerank_score': free.get('pagerank_score'),
+            'crawl_priority': free.get('crawl_priority'),
+            'common_crawl_crawled': free.get('common_crawl_crawled'),
             'referring_pages': None,
             'new_backlinks_today': None,
             'lost_backlinks_today': None,

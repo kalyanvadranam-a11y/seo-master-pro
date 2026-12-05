@@ -14,7 +14,7 @@
 <div class="sub">Paste a domain or full website URL. No visitor account, passcode or API key is required.</div>
 <div class="formrow"><input id="backlink-url" class="field grow" placeholder="example.com or https://example.com/page" autocomplete="url" onkeydown="if(event.key==='Enter')runBacklinkCheck()"><button id="backlink-check-btn" class="btn" onclick="runBacklinkCheck()">Check backlinks</button></div>
 <div class="status" id="backlink-status"></div>
-<div class="backlink-help"><b>Data source: DataForSEO live backlink index</b><br>Free mode uses OpenPageScore/Common Crawl and reports referring domains in its latest quarterly graph only. It does not contain individual backlink totals or daily changes. The site owner can optionally enable DataForSEO for live backlink totals and daily provider-discovered new/lost links; those API requests are paid. No visitor API key is needed.</div>
+<div class="backlink-help"><b>How free results work</b><br>Without a paid data-provider connection, this checker uses OpenPageScore/Common Crawl. It can show a limited list of referring domains seen in quarterly crawl releases, but it does not include the number of individual backlinks, source-page URLs, anchor text or daily new/lost links. For richer in-app results across any domain, the site owner must connect a paid backlink index. Each paid provider request is charged and the actual returned cost is displayed below.<br><br><a href="https://ahrefs.com/backlink-checker" target="_blank" rel="noopener noreferrer">Compare with Ahrefs' free backlink checker ↗</a> (Ahrefs' standalone checker provides a limited free sample; it is not connected to this app's data).</div>
 </div>
 <div id="backlink-results" class="hidden">
 <div class="backlink-metrics">
@@ -28,6 +28,11 @@
 <div class="card"><div class="metric" id="bl-new-domains">—</div><div class="metriclabel">New referring domains today</div></div>
 <div class="card"><div class="metric" id="bl-lost-domains">—</div><div class="metriclabel">Lost referring domains today</div></div>
 <div class="card"><div class="metric" id="bl-daily-date">—</div><div class="metriclabel">Daily data date (UTC)</div></div>
+</div>
+<div id="free-referring-card" class="card hidden" style="margin-top:15px">
+<div class="paneltitle">Referring-domain sample from Common Crawl</div>
+<div class="sub">These are domain-level connections found in the quarterly crawl graph. They are not individual backlinks or referring-page URLs.</div>
+<div id="free-referring-table" class="tablewrap"><div class="empty">No referring-domain sample was returned for this domain.</div></div>
 </div>
 <div class="card" style="margin-top:15px">
 <div class="paneltitle">Data source and cost</div>
@@ -83,8 +88,18 @@ async function runBacklinkCheck(){
    labels[6].textContent=isFree?'Lost referring domains today (not provided)':'Lost referring domains today';
    labels[7].textContent=isFree?'Latest Common Crawl release':'Daily data date (UTC)';
   }
+  const freeCard=document.getElementById('free-referring-card');
+  const freeRows=Array.isArray(data.referring_domain_samples)?data.referring_domain_samples:[];
+  freeCard.classList.toggle('hidden',!isFree||freeRows.length===0);
+  if(isFree&&freeRows.length){
+   document.getElementById('free-referring-table').innerHTML='<table><thead><tr><th>Referring domain</th><th>OpenPageScore</th><th>PageRank score</th><th>Crawl priority</th><th>Last seen</th></tr></thead><tbody>'+
+    freeRows.map(x=>'<tr><td><b>'+esc(x.domain||'Unknown')+'</b></td><td>'+esc(x.openpage_score??'Not provided')+'</td><td>'+esc(x.pagerank_score??'Not provided')+'</td><td>'+esc(x.crawl_priority??'Not provided')+'</td><td>'+esc(x.last_seen??'Not provided')+'</td></tr>').join('')+
+    '</tbody></table>';
+  }else{
+   document.getElementById('free-referring-table').innerHTML='<div class="empty">The free crawl graph did not return a referring-domain sample for this domain.</div>';
+  }
   document.getElementById('backlink-cost').textContent=isFree
-   ?'Provider charge for this check: $0.00. Free quarterly domain-level dataset; it does not include individual backlink totals or daily changes.'
+   ?'Provider charge for this check: $0.00. The free quarterly graph can show referring domains only; it cannot calculate individual backlinks or daily changes.'
    :'Provider charge for this check: '+usd(data.request_cost_usd)+' (summary: '+usd(data.request_cost_summary_usd)+'; daily history: '+usd(data.request_cost_daily_usd)+').';
   document.getElementById('backlink-source-note').textContent=(data.source_note||'')+' · Target: '+data.target+' · fetched: '+data.data_fetched_at_utc;
   document.getElementById('backlink-daily-note').textContent=isFree
