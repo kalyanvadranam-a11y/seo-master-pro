@@ -20,7 +20,7 @@ jobs:
           BASE="https://seo-master-pro-4ig.onrender.com"
           echo "Testing Render service: $BASE"
           HEALTH_OK=0
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 8); do
             CODE=$(curl -L -sS --max-time 25 -o /tmp/health.json -w "%{http_code}" "$BASE/api/health" 2>/tmp/curl.err)
             BODY=$(cat /tmp/health.json 2>/dev/null)
             echo "Health attempt $attempt: HTTP ${CODE:-000} body: ${BODY:0:250}"
@@ -28,7 +28,7 @@ jobs:
               HEALTH_OK=1
               break
             fi
-            sleep 20
+            sleep 15
           done
 
           echo ""
