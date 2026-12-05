@@ -67,6 +67,17 @@ jobs:
           AUDIT_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-audit.json")); print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==3 and d.get("high_risk_count")==1 and d.get("approved_count")==1 and d.get("total_known_views")==153 else 0)' 2>/dev/null || echo 0)
           echo "Backlink audit upload: HTTP $AUDIT_CODE; expected summary match: $AUDIT_OK"
           echo "Backlink audit response: $(head -c 1200 /tmp/backlink-audit.json 2>/dev/null)"
+          
+          echo ""
+          echo "---- Live backlink verification endpoint check ----"
+          VERIFY_CODE=$(curl -L -sS --max-time 30 -o /tmp/backlink-verify.json -w "%{http_code}" \
+            -H "Content-Type: application/json" \
+            -X POST \
+            --data '{"target_site":"https://example.org","rows":[{"source_url":"https://example.com","target_url":"https://example.org","anchor_text":""}]}' \
+            "$BASE/api/backlinks/verify-upload" 2>/tmp/curl.err)
+          VERIFY_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-verify.json")); print(1 if d.get("ok") is True and d.get("checked_count")==1 and len(d.get("rows",[]))==1 else 0)' 2>/dev/null || echo 0)
+          echo "Live backlink verification: HTTP $VERIFY_CODE; endpoint check: $VERIFY_OK"
+          echo "Live verification response: $(head -c 900 /tmp/backlink-verify.json 2>/dev/null)"
 
           echo ""
           echo "---- Free backlink prospect search check (no paid provider) ----"
@@ -99,5 +110,9 @@ jobs:
           fi
           if [ "$AUDIT_OK" -ne 1 ]; then
             echo "ERROR: Backlink file upload analysis did not return the expected risk, approval and views summary."
+            exit 1
+          fi
+          if [ "$VERIFY_OK" -ne 1 ]; then
+            echo "ERROR: Live backlink verification endpoint did not return a checked source page."
             exit 1
           fi
