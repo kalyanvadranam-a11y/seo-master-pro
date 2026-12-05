@@ -1393,7 +1393,8 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
 
     source_col = header_lookup(headers, [
         'Linking page', 'Linking page URL', 'Source URL', 'Source page', 'Source page URL',
-        'Referring page URL', 'Referring page', 'Referring URL', 'Backlink URL',
+        'Page referrer', 'Full referrer', 'Referrer URL', 'Referral URL', 'Referring page URL',
+        'Referring page', 'Referring URL', 'Backlink URL',
         'URL', 'Page URL', 'Referring domain', 'Source domain', 'Domain'
     ])
     if not source_col:
@@ -1420,7 +1421,8 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'Toxicity', 'Spam risk'
     ])
     views_col = header_lookup(headers, [
-        'Page views', 'Views', 'Referral visits', 'Referral traffic visits', 'Visits', 'Sessions'
+        'Page views', 'Views', 'Screen page views', 'screenPageViews', 'Referral visits',
+        'Referral sessions', 'Referral traffic visits', 'Visits', 'Sessions'
     ])
     approval_col = header_lookup(headers, [
         'Approval status', 'Approval', 'Approved status', 'Approved', 'Link status',
