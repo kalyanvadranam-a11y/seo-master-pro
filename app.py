@@ -2,11 +2,11 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request as F
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, HttpUrl
-from urllib.parse import quote, urlparse, urlencode, urljoin
+from urllib.parse import quote, urlparse, urlencode, urljoin, parse_qs
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from html.parser import HTMLParser
-import base64, json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
+import json, sqlite3, re, ssl, socket, ipaddress, concurrent.futures, os, csv, io
 from datetime import datetime, date, timezone
 from pathlib import Path
 
@@ -1591,7 +1591,7 @@ def public_backlink_lookup(url: str, limit: int = 100):
     }
     _OPENSCORE_CACHE[domain] = {'cached_at': now, 'data': result}
     return result
-def _dataforseo_target(value: str) -> str:
+def _validate_public_backlink_target(value: str) -> str
     raw = (value or '').strip()
     if not raw:
         raise ValueError('Enter a website domain or URL.')
@@ -1619,91 +1619,177 @@ def _dataforseo_target(value: str) -> str:
     return host[4:] if host.startswith('www.') else host
 
 
-def _dataforseo_http_error_detail(exc: HTTPError, endpoint: str) -> str:
-    """Summarize provider errors without exposing Authorization or request secrets."""
-    try:
-        raw = exc.read(20000).decode('utf-8', errors='replace').strip()
-    except Exception:
-        raw = ''
-    provider_code = None
-    provider_message = ''
-    try:
-        body = json.loads(raw) if raw else {}
-        if isinstance(body, dict):
-            provider_code = body.get('status_code')
-            provider_message = str(body.get('status_message') or body.get('message') or body.get('error') or '')
-    except Exception:
-        pass
-    parts = [f'DataForSEO endpoint {endpoint} returned HTTP {exc.code}.']
-    if provider_code is not None:
-        parts.append(f'Provider status {provider_code}.')
-    if provider_message:
-        parts.append(provider_message[:350])
-    elif exc.code == 401:
-        parts.append('The provider returned HTTP 401 Unauthorized. Confirm the API login and API password.')
-    elif exc.code == 403:
-        parts.append('The provider returned HTTP 403 Forbidden. The separate free account-authentication test may pass; this response does not by itself prove that the API login/password are wrong. Check DataForSEO API Access/IP restrictions and the provider Errors page.')
-    elif exc.code == 402:
-        parts.append('The provider returned HTTP 402 Payment Required. Check balance and API spending limits.')
-    elif raw and not raw.lstrip().startswith('<'):
-        parts.append(raw[:250])
-    else:
-        parts.append('The provider returned a non-JSON gateway response. Check DataForSEO Errors/Usage for the request.')
-    return ' '.join(parts)
+
+class DuckDuckGoResultsParser(HTMLParser):
+    """Read public DuckDuckGo HTML result cards without treating snippets as verified facts."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.results = []
+        self.current = None
+        self.capture = None
+        self.capture_tag = None
+
+    def _finish_result(self):
+        if self.current and self.current.get('url'):
+            self.current['title'] = ' '.join(str(self.current.get('title') or '').split()).strip()
+            self.current['snippet'] = ' '.join(str(self.current.get('snippet') or '').split()).strip()
+            self.results.append(self.current)
+        self.current = None
+        self.capture = None
+        self.capture_tag = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = {str(k).lower(): (v if v is not None else '') for k, v in attrs}
+        classes = set(str(attrs.get('class') or '').split())
+        if tag.lower() == 'a' and 'result__a' in classes:
+            self._finish_result()
+            self.current = {'url': str(attrs.get('href') or '').strip(), 'title': '', 'snippet': '', 'type': 'organic'}
+            self.capture = 'title'
+            self.capture_tag = 'a'
+        elif self.current is not None and tag.lower() == 'a' and 'result__snippet' in classes:
+            self.capture = 'snippet'
+            self.capture_tag = 'a'
+
+    def handle_data(self, data):
+        if self.current is not None and self.capture in ('title', 'snippet'):
+            self.current[self.capture] += data
+
+    def handle_endtag(self, tag):
+        if self.capture_tag == tag.lower():
+            self.capture = None
+            self.capture_tag = None
+
+    def close(self):
+        super().close()
+        self._finish_result()
 
 
-def _dataforseo_request(endpoint: str, payload):
-    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
-    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
-    if not login or not password:
-        raise HTTPException(
-            503,
-            'Live backlink counts are not connected yet. Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render → seo-master-pro → Environment, then redeploy.'
-        )
-    token = base64.b64encode(f'{login}:{password}'.encode('utf-8')).decode('ascii')
-    req = Request(
-        'https://api.dataforseo.com' + endpoint,
-        data=json.dumps(payload).encode('utf-8'),
+_SEARCH_COUNTRY_CODES = {
+    'India': 'in', 'United States': 'us', 'United Kingdom': 'uk',
+    'Canada': 'ca', 'Australia': 'au', 'Germany': 'de',
+    'Singapore': 'sg', 'United Arab Emirates': 'ae', 'Any': 'wt'
+}
+_DDG_REGIONS = {
+    'India': 'in-en', 'United States': 'us-en', 'United Kingdom': 'uk-en',
+    'Canada': 'ca-en', 'Australia': 'au-en', 'Germany': 'de-de',
+    'Singapore': 'sg-en', 'United Arab Emirates': 'wt-wt', 'Any': 'wt-wt'
+}
+
+
+def _normalize_search_result_url(value: str) -> str:
+    raw = str(value or '').strip()
+    if not raw:
+        return ''
+    candidate = urljoin('https://duckduckgo.com/', raw)
+    parsed = urlparse(candidate)
+    host = (parsed.hostname or '').lower().rstrip('.')
+    if host.endswith('duckduckgo.com') and parsed.path.startswith('/l/'):
+        redirected = parse_qs(parsed.query).get('uddg', [])
+        if redirected:
+            candidate = redirected[0]
+            parsed = urlparse(candidate)
+            host = (parsed.hostname or '').lower().rstrip('.')
+    if parsed.scheme not in ('http', 'https') or not host:
+        return ''
+    if host in {'localhost', 'localhost.localdomain'} or host.endswith('.localhost'):
+        return ''
+    try:
+        ip = ipaddress.ip_address(host)
+        if not ip.is_global:
+            return ''
+    except ValueError:
+        if not re.fullmatch(r'(?=.{1,253}$)[a-z0-9.-]+', host) or '.' not in host:
+            return ''
+    return parsed._replace(fragment='').geturl()
+
+
+def _duckduckgo_search(query: str, country: str, limit: int = 10):
+    params = {'q': str(query or '')[:700], 'kl': _DDG_REGIONS.get(country, 'wt-wt')}
+    request = Request(
+        'https://html.duckduckgo.com/html/?' + urlencode(params),
         headers={
-            'Authorization': 'Basic ' + token,
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'User-Agent': 'SEO-Master-Pro/1.5'
-        },
-        method='POST'
+            'User-Agent': 'Mozilla/5.0 (compatible; SEO-Master-Pro/1.0)',
+            'Accept': 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9'
+        }
     )
     try:
-        with urlopen(req, timeout=30) as response:
-            response_data = json.loads(response.read(4_000_000).decode('utf-8'))
+        with urlopen(request, timeout=14) as response:
+            raw = response.read(2_000_000).decode('utf-8', 'replace')
     except HTTPError as exc:
-        status = 402 if exc.code == 402 else 502
-        raise HTTPException(status, _dataforseo_http_error_detail(exc, endpoint))
+        raise HTTPException(502, f'Free web search provider returned HTTP {exc.code}. Try again later.')
     except (URLError, TimeoutError, socket.timeout):
-        raise HTTPException(502, f'Could not reach DataForSEO endpoint {endpoint}. Try again shortly.')
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(502, f'DataForSEO endpoint {endpoint} returned an unreadable response.')
-    if not isinstance(response_data, dict):
-        raise HTTPException(502, 'DataForSEO returned an unexpected response.')
-    if response_data.get('status_code') != 20000:
-        code = response_data.get('status_code')
-        message = str(response_data.get('status_message') or 'DataForSEO request failed.')[:400]
-        raise HTTPException(502, f'DataForSEO status {code} for {endpoint}: {message}')
-    tasks = response_data.get('tasks') or []
-    if not tasks:
-        raise HTTPException(502, f'DataForSEO returned no task result for {endpoint}.')
-    task = tasks[0]
-    if task.get('status_code') != 20000:
-        code = task.get('status_code')
-        message = str(task.get('status_message') or 'DataForSEO task failed.')[:400]
-        raise HTTPException(502, f'DataForSEO task status {code} for {endpoint}: {message}')
-    results = task.get('result') or []
-    result = results[0] if results and isinstance(results[0], dict) else {}
-    try:
-        cost = float(task.get('cost') or 0)
-    except (TypeError, ValueError):
-        cost = 0.0
-    return result, cost
+        raise HTTPException(502, 'The free web search provider is temporarily unavailable. Try again later.')
+    parser = DuckDuckGoResultsParser()
+    parser.feed(raw)
+    parser.close()
+    results, seen = [], set()
+    for item in parser.results:
+        url = _normalize_search_result_url(item.get('url'))
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        parsed = urlparse(url)
+        results.append({
+            'title': str(item.get('title') or parsed.hostname or 'Website')[:300],
+            'url': url,
+            'description': str(item.get('snippet') or '')[:1200],
+            'type': 'organic'
+        })
+        if len(results) >= max(1, min(limit, 10)):
+            break
+    return results
 
+
+def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
+    """Use optional SerpApi when explicitly configured; otherwise use free public DuckDuckGo results."""
+    api_key = (os.environ.get('SERPAPI_API_KEY') or '').strip()
+    serp_error = None
+    if api_key:
+        params = {
+            'engine': 'google', 'q': str(query or '')[:700], 'api_key': api_key,
+            'gl': _SEARCH_COUNTRY_CODES.get(country, 'in'), 'hl': 'en',
+            'num': max(1, min(limit, 10))
+        }
+        request = Request(
+            'https://serpapi.com/search.json?' + urlencode(params),
+            headers={'Accept': 'application/json', 'User-Agent': 'SEO-Master-Pro/1.0'}
+        )
+        try:
+            with urlopen(request, timeout=18) as response:
+                payload = json.loads(response.read(3_000_000).decode('utf-8'))
+            if isinstance(payload, dict) and payload.get('error'):
+                serp_error = 'Optional SerpApi returned an error; switched to the free search fallback.'
+            else:
+                results, seen = [], set()
+                for item in (payload.get('organic_results') or []):
+                    if not isinstance(item, dict):
+                        continue
+                    url = _normalize_search_result_url(item.get('link'))
+                    if not url or url in seen:
+                        continue
+                    seen.add(url)
+                    results.append({
+                        'title': str(item.get('title') or urlparse(url).hostname or 'Website')[:300],
+                        'url': url,
+                        'description': str(item.get('snippet') or '')[:1200],
+                        'type': 'organic'
+                    })
+                    if len(results) >= max(1, min(limit, 10)):
+                        break
+                return results, 'SerpApi Google Search', 'SerpApi usage depends on the plan attached to the API key. This app does not submit DataForSEO requests.'
+        except (HTTPError, URLError, TimeoutError, socket.timeout, json.JSONDecodeError, UnicodeDecodeError):
+            serp_error = 'Optional SerpApi could not be reached; switched to the free search fallback.'
+
+    results = _duckduckgo_search(query, country, limit)
+    note = 'Free public DuckDuckGo web results. Results are best-effort and may vary by location or provider availability. No DataForSEO request is made.'
+    if serp_error:
+        note = serp_error + ' ' + note
+    return results, 'DuckDuckGo public HTML search (free)', note
+
+
+
+# Free-first web prospect discovery uses DuckDuckGo by default; SerpApi is optional.
 
 
 # Live prospect discovery uses the existing DataForSEO credentials and is rate-limited
@@ -1791,24 +1877,6 @@ def _backlink_topic_from_url(website_url, domain):
         pass
     return domain.replace('.', ' ')
 
-def _ensure_dataforseo_api_ready():
-    """Block paid SERP/backlink requests until the free provider Sandbox accepts this account."""
-    result = dataforseo_connection_test()
-    if result.get('ok'):
-        return
-    auth = result.get('authentication') or {}
-    checks = result.get('sandbox_checks') or []
-    failures = [
-        str(item.get('message') or item.get('name') or 'Sandbox check failed')
-        for item in checks if not item.get('ok')
-    ]
-    if auth.get('ok') and failures:
-        detail = 'DataForSEO accepted the API login/password, but has not approved this account for API use yet. ' + ' '.join(failures[:2])
-        detail += ' No paid search or backlink request was sent, and this preflight costs $0.'
-    else:
-        detail = str(auth.get('message') or result.get('message') or 'DataForSEO account verification is not complete.')
-        detail += ' No paid search or backlink request was sent, and this preflight costs $0.'
-    raise HTTPException(503, detail)
 
 
 @app.get('/api/backlink-prospects/direct')
@@ -1827,42 +1895,16 @@ def direct_backlink_prospects(url: str, category: str, country: str,
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     _check_link_prospect_search_limit(request)
-
-    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
-    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
-    if not login or not password:
-        raise HTTPException(
-            503,
-            'Live backlink website discovery is not connected. Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render → seo-master-pro → Environment, then redeploy. Each live Google search may incur a provider charge.'
-        )
-
     detected_topic = str(topic or '').strip()[:180]
     if not detected_topic:
         detected_topic = _backlink_topic_from_url(website_url, target_domain)
     opportunity_type, search_operators = _DIRECT_BACKLINK_CATEGORIES[category]
     market = '' if country == 'Any' else country
     keyword = ('"' + detected_topic + '" ' + search_operators + ' ' + market).strip()[:700]
-
-    _ensure_dataforseo_api_ready()
-
-    search_result, provider_cost = _dataforseo_request(
-        '/v3/serp/google/organic/live/advanced',
-        [{
-            'keyword': keyword,
-            'location_name': 'India' if country == 'Any' else country,
-            'language_code': 'en',
-            'depth': 10
-        }]
-    )
-    organic_items = search_result.get('items') or []
-    if not isinstance(organic_items, list):
-        organic_items = []
-
+    organic_items, provider, provider_note = _search_organic_web(keyword, country, 10)
     prospects, seen_domains = [], set()
     for item in organic_items:
-        if not isinstance(item, dict) or item.get('type') != 'organic':
-            continue
-        candidate = str(item.get('url') or '').strip()
+        candidate = str(item.get('url') or '').strip() if isinstance(item, dict) else ''
         parsed = urlparse(candidate)
         if parsed.scheme not in ('http', 'https') or not parsed.hostname:
             continue
@@ -1876,26 +1918,20 @@ def direct_backlink_prospects(url: str, category: str, country: str,
             'domain': domain,
             'description': str(item.get('description') or '')[:1200],
             'backlink_type': opportunity_type,
-            'source': 'Google organic search result',
+            'source': provider,
             'placement_verified': False
         })
         if len(prospects) >= 10:
             break
-
     return {
-        'ok': True,
-        'target_website': website_url,
-        'target_domain': target_domain,
-        'topic_detected': detected_topic,
-        'category': category,
-        'backlink_type': opportunity_type,
-        'country': country,
-        'query': keyword,
-        'provider': 'DataForSEO Google Organic SERP',
-        'provider_cost_usd': round(float(provider_cost or 0), 6),
-        'results_count': len(prospects),
-        'results': prospects,
-        'notice': 'These are websites discovered in relevant Google searches. They are potential places to review, not confirmed backlink opportunities or published backlinks. Check each site’s rules and relevance before submitting or contacting it.'
+        'ok': True, 'target_website': website_url, 'target_domain': target_domain,
+        'topic_detected': detected_topic, 'category': category,
+        'backlink_type': opportunity_type, 'country': country, 'query': keyword,
+        'provider': provider,
+        'provider_cost_usd': 0.0 if provider.startswith('DuckDuckGo') else None,
+        'provider_cost_note': provider_note,
+        'results_count': len(prospects), 'results': prospects,
+        'notice': 'These are websites discovered in public web search. They are potential places to review, not confirmed backlink opportunities or published backlinks. Check each site’s rules and relevance before submitting or contacting it.'
     }
 
 
@@ -1913,41 +1949,17 @@ def search_backlink_prospects(campaign_id: int, category: str = 'all',
         raise HTTPException(404, 'Campaign not found.')
     if request is not None:
         _check_link_prospect_search_limit(request)
-    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
-    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
-    if not login or not password:
-        raise HTTPException(
-            503,
-            'Live website discovery needs DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render → seo-master-pro → Environment. Google results are retrieved through DataForSEO, a paid search-data provider. Add credentials only if you accept its per-search charges.'
-        )
     opportunity_type, terms = _LINK_PROSPECT_SEARCH_TYPES[category]
     niche = str(campaign['niche'] or campaign['site_domain']).strip()
     country = str(campaign['country'] or 'India').strip()
     if country.lower() == 'any':
         country = 'India'
     keyword = (f'"{niche}" {terms} {country}').strip()[:700]
-    _ensure_dataforseo_api_ready()
-
-    search_result, provider_cost = _dataforseo_request(
-        '/v3/serp/google/organic/live/advanced',
-        [{
-            'keyword': keyword,
-            'location_name': country,
-            'language_code': 'en',
-            'depth': 10
-        }]
-    )
-    organic_items = search_result.get('items') or []
-    if not isinstance(organic_items, list):
-        organic_items = []
+    organic_items, provider, provider_note = _search_organic_web(keyword, country, 10)
     target_domain = str(campaign['site_domain'] or '').lower()
-    prospects = []
-    seen_urls = set()
-    seen_domains = set()
+    prospects, seen_urls, seen_domains = [], set(), set()
     for item in organic_items:
-        if not isinstance(item, dict) or item.get('type') != 'organic':
-            continue
-        candidate = str(item.get('url') or '').strip()
+        candidate = str(item.get('url') or '').strip() if isinstance(item, dict) else ''
         parsed = urlparse(candidate)
         if parsed.scheme not in ('http', 'https') or not parsed.hostname:
             continue
@@ -1961,8 +1973,7 @@ def search_backlink_prospects(campaign_id: int, category: str = 'all',
         seen_domains.add(domain)
         prospects.append({
             'title': str(item.get('title') or domain)[:300],
-            'url': normalized_url,
-            'domain': domain,
+            'url': normalized_url, 'domain': domain,
             'description': str(item.get('description') or '')[:1200],
             'opportunity_type': opportunity_type,
             'status': 'Prospect — review submission rules'
@@ -1970,110 +1981,40 @@ def search_backlink_prospects(campaign_id: int, category: str = 'all',
         if len(prospects) >= 10:
             break
     return {
-        'ok': True,
-        'campaign_id': campaign_id,
-        'target_website': campaign['website_url'],
-        'category': category,
-        'opportunity_type': opportunity_type,
-        'country': country,
-        'query': keyword,
-        'provider': 'DataForSEO Google Organic SERP',
-        'provider_cost_usd': round(float(provider_cost or 0), 6),
-        'results_count': len(prospects),
-        'results': prospects,
-        'notice': 'These are relevant organic search results to review, not verified backlink placements. Check each website’s editorial and submission rules before outreach. No link is published automatically.'
+        'ok': True, 'campaign_id': campaign_id,
+        'target_website': campaign['website_url'], 'category': category,
+        'opportunity_type': opportunity_type, 'country': country, 'query': keyword,
+        'provider': provider,
+        'provider_cost_usd': 0.0 if provider.startswith('DuckDuckGo') else None,
+        'provider_cost_note': provider_note,
+        'results_count': len(prospects), 'results': prospects,
+        'notice': 'These are relevant public web search results to review, not verified backlink placements. Check each website’s editorial and submission rules before outreach. No link is published automatically.'
     }
 
 
 
-@app.get('/api/dataforseo/connection-test')
-def dataforseo_connection_test():
-    """Free credential + free Sandbox API checks. No production API calls or charges."""
-    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
-    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
-    if not login or not password:
-        raise HTTPException(503, 'Render is missing DATAFORSEO_LOGIN or DATAFORSEO_PASSWORD.')
-
-    token = base64.b64encode(f'{login}:{password}'.encode('utf-8')).decode('ascii')
-    auth_headers = {
-        'Authorization': 'Basic ' + token,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': 'SEO-Master-Pro/1.5'
-    }
-    auth_req = Request(
-        'https://api.dataforseo.com/v3/appendix/user_data',
-        headers=auth_headers,
-        method='GET'
-    )
-    try:
-        with urlopen(auth_req, timeout=20) as response:
-            auth_payload = json.loads(response.read(2_000_000).decode('utf-8'))
-    except HTTPError as exc:
-        detail = _dataforseo_http_error_detail(exc, '/v3/appendix/user_data')
-        return {'ok': False, 'provider': 'DataForSEO', 'authentication': {'ok': False, 'message': detail}, 'sandbox_checks': [], 'check_cost_usd': 0}
-    except (URLError, TimeoutError, socket.timeout):
-        raise HTTPException(502, 'Could not reach the free DataForSEO account-authentication endpoint.')
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(502, 'DataForSEO returned an unreadable account-authentication response.')
-
-    auth_code = auth_payload.get('status_code') if isinstance(auth_payload, dict) else None
-    if auth_code != 20000:
-        message = str((auth_payload or {}).get('status_message') or 'Account authentication failed.')[:350]
-        return {
-            'ok': False, 'provider': 'DataForSEO',
-            'authentication': {'ok': False, 'provider_status_code': auth_code, 'message': message},
-            'sandbox_checks': [], 'check_cost_usd': 0
-        }
-
-    def sandbox_check(name, endpoint, payload):
-        req = Request(
-            'https://sandbox.dataforseo.com' + endpoint,
-            data=json.dumps(payload).encode('utf-8'),
-            headers=auth_headers,
-            method='POST'
-        )
-        try:
-            with urlopen(req, timeout=25) as response:
-                body = json.loads(response.read(2_000_000).decode('utf-8'))
-        except HTTPError as exc:
-            return {'name': name, 'ok': False, 'message': _dataforseo_http_error_detail(exc, 'sandbox' + endpoint)}
-        except (URLError, TimeoutError, socket.timeout):
-            return {'name': name, 'ok': False, 'message': 'Could not reach DataForSEO Sandbox.'}
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return {'name': name, 'ok': False, 'message': 'Sandbox returned an unreadable response.'}
-
-        code = body.get('status_code') if isinstance(body, dict) else None
-        tasks = (body or {}).get('tasks') or []
-        task_code = tasks[0].get('status_code') if tasks and isinstance(tasks[0], dict) else None
-        task_message = str(tasks[0].get('status_message') or '')[:300] if tasks and isinstance(tasks[0], dict) else ''
-        message = str((body or {}).get('status_message') or '')[:300]
-        ok = code == 20000 and (task_code is None or task_code == 20000)
-        return {
-            'name': name, 'ok': ok, 'http_response': 'received',
-            'provider_status_code': code, 'task_status_code': task_code,
-            'message': task_message or message or ('Sandbox accepted the endpoint.' if ok else 'Sandbox rejected the endpoint.')
-        }
-
-    serp_test = sandbox_check(
-        'Google Organic SERP endpoint',
-        '/v3/serp/google/organic/live/advanced',
-        [{'keyword': 'interior design', 'location_name': 'India', 'language_code': 'en', 'depth': 10}]
-    )
-    backlink_test = sandbox_check(
-        'Backlinks Summary endpoint',
-        '/v3/backlinks/summary/live',
-        [{'target': 'example.com', 'include_subdomains': True,
-          'backlinks_status_type': 'live', 'internal_list_limit': 10}]
-    )
-    checks = [serp_test, backlink_test]
+@app.get('/api/providers/status')
+def provider_status():
     return {
-        'ok': all(item.get('ok') for item in checks),
-        'provider': 'DataForSEO',
-        'authentication': {'ok': True, 'message': 'API credentials accepted by the free account endpoint.'},
-        'sandbox_checks': checks,
-        'check_cost_usd': 0,
-        'notice': 'Sandbox returns sample data only. No live SERP or backlink query was submitted and no account balance was charged.'
+        'ok': True,
+        'keyword_suggestions': {
+            'provider': 'Google Autocomplete',
+            'available': True,
+            'note': 'Phrase ideas only; not search-volume, CPC or difficulty metrics.'
+        },
+        'web_search': {
+            'default_provider': 'DuckDuckGo public HTML search (free)',
+            'optional_provider': 'SerpApi Google Search',
+            'serpapi_configured': bool((os.environ.get('SERPAPI_API_KEY') or '').strip()),
+            'note': 'SerpApi usage is controlled by the plan attached to the owner-provided key.'
+        },
+        'backlinks': {
+            'public_provider': 'OpenPageScore / Common Crawl',
+            'verified_site_provider': 'Bing Webmaster Tools API',
+            'note': 'Free link graph and verified-site data do not equal a complete commercial live backlink index.'
+        },
+        'dataforseo_enabled': False,
+        'paid_data_requests_enabled': False
     }
 
 
@@ -2105,131 +2046,53 @@ def _check_public_backlink_rate_limit(request):
 
 @app.get('/api/backlinks/lookup')
 def paid_backlink_lookup(url: str, request: FastAPIRequest):
+    """Free public backlink overview. DataForSEO is deliberately not called."""
     _check_public_backlink_rate_limit(request)
     try:
-        target = _dataforseo_target(url)
+        target = _validate_public_backlink_target(url)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-
-    # Free-first fallback: OpenPageScore/Common Crawl supplies referring-domain
-    # graph counts, not individual hyperlinks or daily change events.
-    dfs_login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
-    dfs_password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
-    if not dfs_login or not dfs_password:
-        free = public_backlink_lookup(url=target, limit=1000)
-        latest_domains = free.get('referring_domains_latest_release')
-        twelve_month_domains = free.get('referring_domains_12_months')
-        if latest_domains is None:
-            latest_domains = free.get('referring_domains_total')
-        return {
-            'ok': True,
-            'provider': 'OpenPageScore / Common Crawl (free)',
-            'is_free_fallback': True,
-            'target': free.get('domain') or target,
-            'scope': 'domain_level_graph',
-            'total_live_backlinks': None,
-            'referring_domains': latest_domains,
-            'referring_domains_12_months': twelve_month_domains,
-            # Show the actual domain sample returned by the free quarterly graph.
-            # These are referring domains, not individual backlink URLs.
-            'referring_domain_samples': free.get('referring_domains', [])[:100],
-            'openpage_score': free.get('openpage_score'),
-            'pagerank_score': free.get('pagerank_score'),
-            'crawl_priority': free.get('crawl_priority'),
-            'common_crawl_crawled': free.get('common_crawl_crawled'),
-            'referring_pages': None,
-            'new_backlinks_today': None,
-            'lost_backlinks_today': None,
-            'new_referring_domains_today': None,
-            'lost_referring_domains_today': None,
-            'daily_date_utc': None,
-            'daily_data_available_today': False,
-            'latest_reported_date_utc': None,
-            'latest_reported_new_backlinks': None,
-            'latest_reported_lost_backlinks': None,
-            'data_release': free.get('data_release'),
-            'daily_note': free.get('daily_count_note'),
-            'daily_unavailable_note': free.get('daily_count_note'),
-            'data_fetched_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-            'request_cost_usd': 0.0,
-            'request_cost_summary_usd': 0.0,
-            'request_cost_daily_usd': 0.0,
-            'source_note': (
-                'Free OpenPageScore/Common Crawl data. The displayed referring-domain count '
-                'is a domain-level graph count from a quarterly crawl release; it is not the '
-                'number of individual backlinks. This source does not report daily new/lost backlinks.'
-            ),
-            'count_definition': free.get('count_definition'),
-            'note': free.get('note')
-        }
-
-    _ensure_dataforseo_api_ready()
-
-    summary, summary_cost = _dataforseo_request(
-        '/v3/backlinks/summary/live',
-        [{
-            'target': target,
-            'include_subdomains': True,
-            'backlinks_status_type': 'live',
-            'internal_list_limit': 10
-        }]
-    )
-    today_utc = datetime.now(timezone.utc).date()
-    date_to = today_utc.isoformat()
-    date_from = (today_utc - __import__('datetime').timedelta(days=2)).isoformat()
-    daily, daily_cost = _dataforseo_request(
-        '/v3/backlinks/timeseries_new_lost_summary/live',
-        [{
-            'target': target,
-            'date_from': date_from,
-            'date_to': date_to,
-            'group_range': 'day'
-        }]
-    )
-    items = daily.get('items') or []
-    if not isinstance(items, list):
-        items = []
-    daily_by_date = {}
-    for item in items:
-        if isinstance(item, dict):
-            day = str(item.get('date') or '')[:10]
-            if day:
-                daily_by_date[day] = item
-    today_item = daily_by_date.get(date_to)
-    latest_reported_date = max(daily_by_date.keys()) if daily_by_date else None
-    latest_item = daily_by_date.get(latest_reported_date) if latest_reported_date else None
-
-    def metric_int(obj, key):
-        value = obj.get(key) if isinstance(obj, dict) else None
-        try:
-            return int(value) if value is not None else None
-        except (TypeError, ValueError):
-            return None
-
+    free = public_backlink_lookup(url=target, limit=1000)
+    latest_domains = free.get('referring_domains_latest_release')
+    twelve_month_domains = free.get('referring_domains_12_months')
+    if latest_domains is None:
+        latest_domains = free.get('referring_domains_total')
     return {
         'ok': True,
-        'provider': 'DataForSEO Backlinks API',
-        'is_free_fallback': False,
-        'target': summary.get('target') or target,
-        'scope': 'domain_with_subdomains',
-        'total_live_backlinks': metric_int(summary, 'backlinks'),
-        'referring_domains': metric_int(summary, 'referring_domains'),
-        'referring_pages': metric_int(summary, 'referring_pages'),
-        'new_backlinks_today': metric_int(today_item, 'new_backlinks'),
-        'lost_backlinks_today': metric_int(today_item, 'lost_backlinks'),
-        'new_referring_domains_today': metric_int(today_item, 'new_referring_domains'),
-        'lost_referring_domains_today': metric_int(today_item, 'lost_referring_domains'),
-        'daily_date_utc': date_to if today_item else None,
-        'daily_data_available_today': today_item is not None,
-        'latest_reported_date_utc': latest_reported_date,
-        'latest_reported_new_backlinks': metric_int(latest_item, 'new_backlinks'),
-        'latest_reported_lost_backlinks': metric_int(latest_item, 'lost_backlinks'),
-        'daily_note': 'These are links DataForSEO first detected in its index on this UTC date. This is a discovery date, not proof of the exact date a site owner published the link.',
-        'daily_unavailable_note': 'DataForSEO has not returned a daily row for the current UTC date yet. The latest reported date is shown separately; this does not mean zero new backlinks.',
+        'provider': 'OpenPageScore / Common Crawl (free)',
+        'is_free_fallback': True,
+        'target': free.get('domain') or target,
+        'scope': 'domain_level_graph',
+        'total_live_backlinks': None,
+        'referring_domains': latest_domains,
+        'referring_domains_12_months': twelve_month_domains,
+        'referring_domain_samples': free.get('referring_domains', [])[:100],
+        'openpage_score': free.get('openpage_score'),
+        'pagerank_score': free.get('pagerank_score'),
+        'crawl_priority': free.get('crawl_priority'),
+        'common_crawl_crawled': free.get('common_crawl_crawled'),
+        'referring_pages': None,
+        'new_backlinks_today': None,
+        'lost_backlinks_today': None,
+        'new_referring_domains_today': None,
+        'lost_referring_domains_today': None,
+        'daily_date_utc': None,
+        'daily_data_available_today': False,
+        'latest_reported_date_utc': None,
+        'latest_reported_new_backlinks': None,
+        'latest_reported_lost_backlinks': None,
+        'data_release': free.get('data_release'),
+        'daily_note': free.get('daily_count_note'),
+        'daily_unavailable_note': free.get('daily_count_note'),
         'data_fetched_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'request_cost_usd': round(summary_cost + daily_cost, 6),
-        'request_cost_summary_usd': round(summary_cost, 6),
-        'request_cost_daily_usd': round(daily_cost, 6),
-        'source_note': 'DataForSEO live backlink index. Counts reflect the provider index and may differ from Ahrefs or other crawlers.'
+        'request_cost_usd': 0.0,
+        'request_cost_summary_usd': 0.0,
+        'request_cost_daily_usd': 0.0,
+        'source_note': (
+            'Free OpenPageScore/Common Crawl data. Referring-domain figures are based on a quarterly '
+            'domain-level graph and are not individual backlink or referring-page totals. '
+            'No DataForSEO paid request was sent.'
+        ),
+        'count_definition': free.get('count_definition'),
+        'note': free.get('note')
     }
-
