@@ -13,23 +13,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Wait for Render and test public routes
+      - name: Wait for the exact Render commit and test public routes
         shell: bash
         run: |
           set +e
           BASE="https://seo-master-pro-4iig.onrender.com"
+          EXPECTED_COMMIT="$GITHUB_SHA"
           echo "Testing Render service: $BASE"
+          echo "Waiting for Render commit: $EXPECTED_COMMIT"
           HEALTH_OK=0
-          for attempt in $(seq 1 5); do
+          for attempt in $(seq 1 12); do
             CODE=$(curl -L -sS --max-time 12 -o /tmp/health.json -w "%{http_code}" "$BASE/api/health" 2>/tmp/curl.err)
             BODY=$(cat /tmp/health.json 2>/dev/null)
-            echo "Health attempt $attempt: HTTP ${CODE:-000} body: ${BODY:0:250}"
-            if [ "$CODE" = "200" ] && echo "$BODY" | grep -q '"ok"[[:space:]]*:[[:space:]]*true'; then
+            CURRENT_COMMIT=$(python -c 'import json; print(json.load(open("/tmp/health.json")).get("render_commit", ""))' 2>/dev/null)
+            echo "Health attempt $attempt: HTTP ${CODE:-000}, deployed commit: ${CURRENT_COMMIT:-unknown}"
+            if [ "$CODE" = "200" ] && echo "$BODY" | grep -q '"ok"[[:space:]]*:[[:space:]]*true' && [ "$CURRENT_COMMIT" = "$EXPECTED_COMMIT" ]; then
               HEALTH_OK=1
-              break
-            fi
-            if [ "$CODE" = "404" ]; then
-              echo "Health endpoint returned 404; stopping retries and collecting route responses."
               break
             fi
             sleep 10
@@ -55,22 +54,23 @@ jobs:
 
           echo ""
           echo "---- Free backlink prospect search check (no paid provider) ----"
-          SEARCH_CODE=$(curl -L -sS --max-time 30 -G -o /tmp/prospect-search.json -w "%{http_code}" \
+          SEARCH_CODE=$(curl -L -sS --max-time 45 -G -o /tmp/prospect-search.json -w "%{http_code}" \
             --data-urlencode "url=https://example.com" \
             --data-urlencode "category=all" \
             --data-urlencode "country=India" \
             --data-urlencode "topic=interior design" \
             "$BASE/api/backlink-prospects/direct" 2>/tmp/curl.err)
           SEARCH_BODY=$(cat /tmp/prospect-search.json 2>/dev/null)
-          echo "Prospect search: HTTP ${SEARCH_CODE:-000}"
+          SEARCH_COUNT=$(python -c 'import json; print(int(json.load(open("/tmp/prospect-search.json")).get("results_count", 0)))' 2>/dev/null)
+          echo "Prospect search: HTTP ${SEARCH_CODE:-000}; usable results: ${SEARCH_COUNT:-0}"
           echo "Prospect response: ${SEARCH_BODY:0:1500}"
           SEARCH_OK=0
-          if [ "$SEARCH_CODE" = "200" ] && echo "$SEARCH_BODY" | grep -q '"ok"[[:space:]]*:[[:space:]]*true' && echo "$SEARCH_BODY" | grep -q '"provider"'; then
+          if [ "$SEARCH_CODE" = "200" ] && echo "$SEARCH_BODY" | grep -q '"ok"[[:space:]]*:[[:space:]]*true' && [ "${SEARCH_COUNT:-0}" -gt 0 ]; then
             SEARCH_OK=1
           fi
 
           if [ "$HEALTH_OK" -ne 1 ]; then
-            echo "ERROR: Render health route did not return HTTP 200 with ok=true."
+            echo "ERROR: Render did not deploy the exact GitHub commit within the health-check window."
             exit 1
           fi
           if [ "$PROVIDERS_OK" -ne 1 ]; then
@@ -78,6 +78,6 @@ jobs:
             exit 1
           fi
           if [ "$SEARCH_OK" -ne 1 ]; then
-            echo "ERROR: Free backlink prospect search did not return a valid result payload."
+            echo "ERROR: Free backlink prospect search did not return at least one usable result."
             exit 1
           fi
