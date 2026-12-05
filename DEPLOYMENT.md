@@ -12,9 +12,9 @@
 - `GET /api/backlink-prospects/direct?url=https://example.com&category=all&country=India`
 - `GET /api/backlink-prospects/search?campaign_id=1&category=all`
 
-The application uses public DuckDuckGo HTML search by default and returns up to 10 potential sites. It does not verify placements or publish links. Results are best-effort and depend on public search-provider availability.
+The application uses public DuckDuckGo HTML/Lite search by default and falls back to a public Bing RSS search feed when DuckDuckGo is unavailable or challenged. It returns up to 10 potential sites, does not verify placements, and never publishes links automatically. Results are best-effort and depend on public search-provider availability.
 
-An owner may optionally configure `SERPAPI_API_KEY` in Render Environment to use structured Google organic results through SerpApi. The API key must remain server-side. SerpApi usage is governed by the plan attached to that account key; it is not an unlimited free service.
+An owner may optionally configure `SERPAPI_API_KEY` in Render Environment to use structured Google organic results through SerpApi. The key must remain server-side. SerpApi usage is governed by the plan attached to that account key; it is not an unlimited free service.
 
 ## Public backlink overview
 
@@ -28,7 +28,7 @@ Uses OpenPageScore / Common Crawl domain-level link graph data. Referring-domain
 
 `POST /api/backlinks/bing/scan`
 
-The Bing Webmaster API can return link details for a website verified in the Bing Webmaster account. The API key is supplied per request and is not written to the application database. Competitor data is not exposed through this private-site API.
+The Bing Webmaster JSON/HTTP API can return link details for a website verified in the Bing Webmaster account. The API key is supplied per request and is not written to the application database. Competitor data is not exposed through this private-site API.
 
 Official docs: https://learn.microsoft.com/en-us/bingwebmaster/
 
