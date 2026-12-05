@@ -2157,7 +2157,7 @@ def provider_status():
     }
 
 
-# Lightweight in-memory guardrails for the public paid endpoint.
+# Lightweight in-memory guardrails for the public free backlink lookup endpoint.
 _BACKLINK_REQUESTS_BY_IP = {}
 _BACKLINK_REQUESTS_BY_DAY = {}
 _BACKLINK_PER_IP_PER_HOUR = 5
