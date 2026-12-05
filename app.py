@@ -1791,6 +1791,26 @@ def _backlink_topic_from_url(website_url, domain):
         pass
     return domain.replace('.', ' ')
 
+def _ensure_dataforseo_api_ready():
+    """Block paid SERP/backlink requests until the free provider Sandbox accepts this account."""
+    result = dataforseo_connection_test()
+    if result.get('ok'):
+        return
+    auth = result.get('authentication') or {}
+    checks = result.get('sandbox_checks') or []
+    failures = [
+        str(item.get('message') or item.get('name') or 'Sandbox check failed')
+        for item in checks if not item.get('ok')
+    ]
+    if auth.get('ok') and failures:
+        detail = 'DataForSEO accepted the API login/password, but has not approved this account for API use yet. ' + ' '.join(failures[:2])
+        detail += ' No paid search or backlink request was sent, and this preflight costs $0.'
+    else:
+        detail = str(auth.get('message') or result.get('message') or 'DataForSEO account verification is not complete.')
+        detail += ' No paid search or backlink request was sent, and this preflight costs $0.'
+    raise HTTPException(503, detail)
+
+
 @app.get('/api/backlink-prospects/direct')
 def direct_backlink_prospects(url: str, category: str, country: str,
                               request: FastAPIRequest, topic: str = ''):
@@ -1822,6 +1842,8 @@ def direct_backlink_prospects(url: str, category: str, country: str,
     opportunity_type, search_operators = _DIRECT_BACKLINK_CATEGORIES[category]
     market = '' if country == 'Any' else country
     keyword = ('"' + detected_topic + '" ' + search_operators + ' ' + market).strip()[:700]
+
+    _ensure_dataforseo_api_ready()
 
     search_result, provider_cost = _dataforseo_request(
         '/v3/serp/google/organic/live/advanced',
@@ -1904,6 +1926,8 @@ def search_backlink_prospects(campaign_id: int, category: str = 'all',
     if country.lower() == 'any':
         country = 'India'
     keyword = (f'"{niche}" {terms} {country}').strip()[:700]
+    _ensure_dataforseo_api_ready()
+
     search_result, provider_cost = _dataforseo_request(
         '/v3/serp/google/organic/live/advanced',
         [{
@@ -2138,6 +2162,8 @@ def paid_backlink_lookup(url: str, request: FastAPIRequest):
             'count_definition': free.get('count_definition'),
             'note': free.get('note')
         }
+
+    _ensure_dataforseo_api_ready()
 
     summary, summary_cost = _dataforseo_request(
         '/v3/backlinks/summary/live',
