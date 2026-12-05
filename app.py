@@ -1538,7 +1538,7 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'rows_with_view_count': rows_with_views,
         'spam_score_column': spam_col or '',
         'risk_method': 'Uploaded spam/toxicity scores when present; otherwise, after live verification, a limited check of source-page content, outgoing-link count, anchor text and noindex signals. This is not a proprietary third-party spam score or proof of a Google penalty.',
-        'limits': 'Actual page views are shown only when a views/visits column exists in the upload. Approval is shown only when a status/approval column exists. The tool does not have access to private Google Analytics data.',
+        'limits': 'Page views require a views/visits column or an analytics export. Publisher approval requires an explicit approval field; a live backlink is reported separately. Some sites block automated checks or render links with JavaScript, so an unchecked link is not automatically spam.',
         'rows_returned': min(len(analyzed), 1000),
         'rows': analyzed[:1000]
     }
