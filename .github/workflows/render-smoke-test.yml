@@ -55,18 +55,17 @@ jobs:
           echo ""
           echo "---- Backlink audit upload check ----"
           cat > /tmp/backlink-audit-sample.csv <<'CSV'
-Source URL,Target URL,Anchor text,Spam Score,Page Views,Approval Status,Link Type,DA,DR
-https://example.org/article,https://iskalyanjobs.com/jobs,job listings,5,120,Approved,dofollow,45,52
-https://casino-example.net/best-casino,https://iskalyanjobs.com,cheap casino bonus,78,33,Rejected,nofollow,12,8
-https://news-example.in/story,https://iskalyanjobs.com/latest-jobs,Latest jobs,28,0,Pending,dofollow,39,41
-CSV
+          Source URL,Target URL,Anchor text,Spam Score,Page Views,Approval Status,Link Type,DA,DR
+          https://example.org/article,https://iskalyanjobs.com/jobs,job listings,5,120,Approved,dofollow,45,52
+          https://casino-example.net/best-casino,https://iskalyanjobs.com,cheap casino bonus,78,33,Rejected,nofollow,12,8
+          https://news-example.in/story,https://iskalyanjobs.com/latest-jobs,Latest jobs,28,0,Pending,dofollow,39,41
+          CSV
           AUDIT_CODE=$(curl -L -sS --max-time 30 -o /tmp/backlink-audit.json -w "%{http_code}" \
             -F "site=https://iskalyanjobs.com" \
             -F "file=@/tmp/backlink-audit-sample.csv;type=text/csv" \
             "$BASE/api/backlinks/analyze-upload" 2>/tmp/curl.err)
-          AUDIT_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-audit.json")); print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==3 and d.get("high_risk_count")==1 and d.get("approved_count")==1 and d.get("total_known_views")==153 else 0)' 2>/dev/null)
-          AUDIT_OK=\${AUDIT_OK:-0}
-          echo "Backlink audit upload: HTTP \${AUDIT_CODE:-000}; expected summary match: \${AUDIT_OK}"
+          AUDIT_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-audit.json")); print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==3 and d.get("high_risk_count")==1 and d.get("approved_count")==1 and d.get("total_known_views")==153 else 0)' 2>/dev/null || echo 0)
+          echo "Backlink audit upload: HTTP $AUDIT_CODE; expected summary match: $AUDIT_OK"
           echo "Backlink audit response: $(head -c 1200 /tmp/backlink-audit.json 2>/dev/null)"
 
           echo ""
