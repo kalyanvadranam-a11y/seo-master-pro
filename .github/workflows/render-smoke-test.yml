@@ -1,0 +1,46 @@
+name: Render live smoke test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wait for Render and test public routes
+        shell: bash
+        run: |
+          set +e
+          BASE="https://seo-master-pro-4ig.onrender.com"
+          echo "Testing Render service: $BASE"
+          HEALTH_OK=0
+          for attempt in $(seq 1 30); do
+            CODE=$(curl -L -sS --max-time 25 -o /tmp/health.json -w "%{http_code}" "$BASE/api/health" 2>/tmp/curl.err)
+            BODY=$(cat /tmp/health.json 2>/dev/null)
+            echo "Health attempt $attempt: HTTP ${CODE:-000} body: ${BODY:0:250}"
+            if [ "$CODE" = "200" ] && echo "$BODY" | grep -q '"ok"[[:space:]]*:[[:space:]]*true'; then
+              HEALTH_OK=1
+              break
+            fi
+            sleep 20
+          done
+
+          echo ""
+          echo "---- Final route checks ----"
+          for PATH_PART in "/" "/api/health" "/docs" "/openapi.json" "/api/dataforseo/connection-test"; do
+            SAFE_NAME=$(echo "$PATH_PART" | tr '/.' '__')
+            CODE=$(curl -L -sS --max-time 30 -o "/tmp/body_${SAFE_NAME}" -w "%{http_code}" "$BASE$PATH_PART" 2>/tmp/curl.err)
+            echo "PATH=$PATH_PART HTTP=${CODE:-000}"
+            echo "BODY=$(head -c 700 "/tmp/body_${SAFE_NAME}" 2>/dev/null)"
+          done
+
+          if [ "$HEALTH_OK" -ne 1 ]; then
+            echo "ERROR: Render health route did not return HTTP 200 with ok=true."
+            exit 1
+          fi
