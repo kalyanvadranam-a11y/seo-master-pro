@@ -44,6 +44,12 @@ jobs:
             echo "BODY=$(head -c 700 "/tmp/body_${SAFE_NAME}" 2>/dev/null)"
           done
 
+          echo ""
+          echo "---- Free DataForSEO credential and Sandbox diagnostics (no live API spend) ----"
+          DIAG_CODE=$(curl -L -sS --max-time 60 -o /tmp/dataforseo-diagnostic.json -w "%{http_code}" "$BASE/api/dataforseo/connection-test" 2>/tmp/curl.err)
+          echo "PATH=/api/dataforseo/connection-test HTTP=${DIAG_CODE:-000}"
+          echo "BODY=$(cat /tmp/dataforseo-diagnostic.json 2>/dev/null)"
+
           if [ "$HEALTH_OK" -ne 1 ]; then
             echo "ERROR: Render health route did not return HTTP 200 with ok=true."
             exit 1
