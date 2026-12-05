@@ -25,8 +25,9 @@ The Backlink Tracker now supports direct backlink lookups through the Bing Webma
 - Google Autocomplete keyword suggestions with country and language options.
 - On-page SEO checklist for public HTML pages.
 - Competitor page inspection.
-- Saved research reports in SQLite.
-- CSV export from the browser.
+- Saved research reports and backlink scan history in SQLite.
+- CSV export of keyword research from the browser.
+- URL-based backlink scans for websites verified in Bing Webmaster Tools; no backlink CSV upload is required.
 - Google Trends exploration links.
 
 Keyword autocomplete suggestions are search phrase ideas, not verified monthly search volume. Monthly volume, CPC and true keyword difficulty require an authorized data provider; the app does not invent these figures.

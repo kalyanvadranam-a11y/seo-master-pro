@@ -47,10 +47,6 @@ The scan requests link counts and link details from Bing Webmaster Tools, stores
 
 Bing's link index is not a complete view of all links on the web. Google Search Console does not expose its Links report through the Search Console API. Direct URL scans are for properties verified in the user's Bing Webmaster Tools account, not arbitrary competitor domains.
 
-## Optional CSV import
-
-A page-level backlink CSV export can still be uploaded as a second data source. The first upload creates a baseline; later uploads detect newly observed and no-longer-listed rows. Date metrics represent observation by this tracker unless the provider supplies reliable dates.
-
 ## Other features
 
 - Google Autocomplete keyword suggestions with country and language options.
