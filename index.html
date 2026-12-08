@@ -47,13 +47,13 @@
  <div class="paneltitle">Upload your backlink document</div>
  <div class="sub">Supported formats: CSV, TSV, TXT, Excel (.xlsx), Word (.docx) and PDF. Reports with a linking-page URL column provide the best results.</div>
  <div class="formrow">
-  <input id="backlink-audit-site" class="field grow" type="url" placeholder="Optional fallback target website (used only if the file has no Target URL)">
+  <input id="backlink-audit-site" class="field grow" type="url" value="https://iskalyanjobs.com" placeholder="Optional fallback target website (Target URL in the file takes priority)">
  </div>
  <div class="upload-row">
   <input id="backlink-audit-file" class="file-field grow" type="file" accept=".csv,.tsv,.txt,.xlsx,.docx,.pdf">
   <button id="backlink-audit-button" class="btn" onclick="analyzeBacklinkFile()">Analyze backlinks</button>
  </div>
- <div class="hint">Target website is optional when your document contains Target URL / Destination URL. GA4 exports can use Page referrer + Views/Sessions. Maximum file size: 10 MB.</div>
+ <div class="hint">The target URL from each file row takes priority. The field is only a fallback and is prefilled with iskalyanjobs.com. GA4 exports can use Page referrer + Views/Sessions. Maximum file size: 10 MB.</div>
  <div class="status" id="backlink-audit-status" aria-live="polite"></div>
 </div>
 <div id="backlink-audit-results" class="hidden" style="margin-top:16px"></div>
