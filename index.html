@@ -42,18 +42,18 @@
 <div class="notice"><b>Important:</b> This is an availability monitor, not a visitor generator. HEAD checks are not genuine page views and do not create real visitors or advertising impressions. Keep checks limited to websites you own or are authorized to monitor.</div>
 </section>
 <section id="backlinkaudit" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">BACKLINK QUALITY REVIEW</div><div class="h1">Backlink Audit</div><div class="sub">Upload a backlink report. The target website field is optional: each row’s Target URL in the document is checked first.</div></div><span class="pill green">File analysis</span></div>
+<div class="pagehead"><div><div class="eyebrow">BACKLINK PLACEMENT VERIFICATION</div><div class="h1">Backlink Audit</div><div class="sub">Upload your submission log. The tool opens each submitted page, identifies its page type, and checks whether it links to your target website.</div></div><span class="pill green">Live page checks</span></div>
 <div class="card">
- <div class="paneltitle">Upload your backlink document</div>
- <div class="sub">Supported formats: CSV, TSV, TXT, Excel (.xlsx), Word (.docx) and PDF. Reports with a linking-page URL column provide the best results.</div>
+ <div class="paneltitle">Upload your backlink sheet</div>
+ <div class="sub">Supports backlink exports and simple submission logs with columns such as “Date” and “Submitted Link”.</div>
  <div class="formrow">
-  <input id="backlink-audit-site" class="field grow" type="url" value="https://iskalyanjobs.com" placeholder="Optional fallback target website (Target URL in the file takes priority)">
+  <input id="backlink-audit-site" class="field grow" type="url" placeholder="Target website, e.g. https://lamentora.in/">
  </div>
  <div class="upload-row">
   <input id="backlink-audit-file" class="file-field grow" type="file" accept=".csv,.tsv,.txt,.xlsx,.docx,.pdf">
-  <button id="backlink-audit-button" class="btn" onclick="analyzeBacklinkFile()">Analyze backlinks</button>
+  <button id="backlink-audit-button" class="btn" onclick="analyzeBacklinkFile()">Open and verify submitted links</button>
  </div>
- <div class="hint">The target URL from each file row takes priority. The field is only a fallback and is prefilled with iskalyanjobs.com. GA4 exports can use Page referrer + Views/Sessions. Maximum file size: 10 MB.</div>
+ <div class="hint">Enter the website that should receive the backlinks. If the sheet contains repeated target URLs in other cells, the tool can suggest that target automatically. “Submitted Link” is treated as the page to open and inspect. Maximum file size: 10 MB.</div>
  <div class="status" id="backlink-audit-status" aria-live="polite"></div>
 </div>
 <div id="backlink-audit-results" class="hidden" style="margin-top:16px"></div>
@@ -178,7 +178,7 @@ async function loadSaved(){let el=document.getElementById('savedlist');try{let r
 let backlinkAuditRows=[],backlinkAuditReport=null;
 async function analyzeBacklinkFile(){
  const input=document.getElementById('backlink-audit-file');
- const site=document.getElementById('backlink-audit-site').value.trim();
+ let site=document.getElementById('backlink-audit-site').value.trim();
  const status=document.getElementById('backlink-audit-status');
  const button=document.getElementById('backlink-audit-button');
  const result=document.getElementById('backlink-audit-results');
@@ -193,6 +193,10 @@ async function analyzeBacklinkFile(){
   const data=await response.json();
   if(!response.ok)throw new Error(data.detail||'The backlink document could not be analyzed.');
   backlinkAuditReport=data;backlinkAuditRows=Array.isArray(data.rows)?data.rows:[];
+  if(!site&&data.target_site){
+   site='https://'+String(data.target_site).replace(/\/$/,'')+'/';
+   document.getElementById('backlink-audit-site').value=site;
+  }
   data.live_checked=0;data.live_found=0;data.live_missing=0;data.live_unavailable=0;
   renderBacklinkAudit(data);
   const total=backlinkAuditRows.length;
@@ -221,7 +225,7 @@ async function analyzeBacklinkFile(){
    data.insufficient_data_count=backlinkAuditRows.filter(x=>x.risk_level==='Insufficient data').length;
    renderBacklinkAudit(data);
   }
-  status.textContent='Complete: checked '+data.live_checked+' source pages; '+data.live_found+' live target links found, '+data.live_missing+' not found, '+data.live_unavailable+' could not be checked.';
+  status.textContent='Complete: checked '+data.live_checked+' submitted pages; '+data.live_found+' target links found, '+data.live_missing+' target links not found, '+data.live_unavailable+' pages could not be checked.';
  }catch(error){
   status.textContent=(error&&error.message?error.message:'Backlink analysis failed.')+' Uploaded rows are still shown; online checks may be incomplete.';
  }finally{
@@ -231,16 +235,21 @@ async function analyzeBacklinkFile(){
 function renderBacklinkAudit(data){
  const result=document.getElementById('backlink-audit-results');
  const count=value=>Number(value||0).toLocaleString();
- const views=data.total_known_views===null?'Not in file':count(data.total_known_views);
- const cards=[['Backlinks in file',count(data.analyzed_backlinks)],['Live links found',count(data.live_found)],['High spam-risk',count(data.high_risk_count)],['Known views / visits',views]];
+ const cards=[['Submitted URL entries',count(data.analyzed_backlinks)],['Unique submitted pages',count(data.unique_source_urls??data.analyzed_backlinks)],['Target links found',count(data.live_found)],['High spam-risk flags',count(data.high_risk_count)]];
  const metrics='<div class="backlink-metrics">'+cards.map(item=>'<div class="card"><div class="metric">'+esc(item[1])+'</div><div class="metriclabel">'+esc(item[0])+'</div></div>').join('')+'</div>';
+ const targetLabel=data.target_site?'https://'+data.target_site+'/':'Not set';
+ const targetSource=data.target_site_source==='Entered by user'?'Entered by you':data.target_site_source||'Not provided';
+ const typeCounts={};backlinkAuditRows.forEach(item=>{const key=item.source_page_type||'Not classified';typeCounts[key]=(typeCounts[key]||0)+1;});
+ const typeSummary=Object.entries(typeCounts).map(([key,value])=>esc(key)+': '+count(value)).join(' · ');
  const details='<div class="backlink-help"><b>File:</b> '+esc(data.file_name)+' · <b>Reader:</b> '+esc(data.parser)+
-  '<br><b>Live check:</b> '+count(data.live_checked)+' of '+count(data.analyzed_backlinks)+' source pages checked · '+count(data.live_found)+' backlinks found live · '+count(data.live_missing)+' target links not found · '+count(data.live_unavailable)+' pages unavailable/unreadable'+
-  '<br><b>Spam check:</b> '+esc(data.risk_method)+
-  '<br><b>Views:</b> '+(data.views_column?'Read from “'+esc(data.views_column)+'”':'Not included in the uploaded file')+
-  ' · <b>Approval:</b> '+(data.approval_column?'Read from “'+esc(data.approval_column)+'”':'Publisher approval not included in the uploaded file')+
-  '<br><b>Detected columns:</b> '+esc(Object.entries(data.detected_columns||{}).filter(([key,value])=>value).map(([key,value])=>key.replaceAll('_',' ')+': '+value).join(' · ')||'No recognised report headers')+' · <b>Skipped rows:</b> '+count(data.skipped_rows||0)+' · <b>Rows shown:</b> '+count(data.rows_returned||data.analyzed_backlinks)+' of '+count(data.analyzed_backlinks)+ '<br><b>Risk groups:</b> '+count(data.high_risk_count)+' high risk · '+count(data.review_count)+' review · '+count(data.low_risk_count)+' no clear red flag · '+count(data.insufficient_data_count)+' cannot be assessed'+
-  '<br><b>Original status from file:</b> '+(data.approval_column?(count(data.approved_count)+' approved/active · '+count(data.pending_count)+' pending · '+count(data.suspended_count)+' suspended/disabled · '+count(data.removed_count)+' removed/rejected'):'No status column found; live status is checked on every source page')+
+  '<br><b>Target website:</b> '+esc(targetLabel)+' · <b>Target source:</b> '+esc(targetSource)+
+  '<br><b>Page checks:</b> '+count(data.live_checked)+' of '+count(data.analyzed_backlinks)+' submitted URLs checked · '+count(data.live_found)+' target links found · '+count(data.live_missing)+' target links not found · '+count(data.live_unavailable)+' pages unavailable or unreadable'+
+  '<br><b>Duplicates:</b> '+count(data.duplicate_source_rows||0)+' repeated rows · <b>Unique URLs:</b> '+count(data.unique_source_urls||data.analyzed_backlinks)+
+  '<br><b>Page types:</b> '+typeSummary+
+  '<br><b>Spam review:</b> '+esc(data.risk_method)+
+  '<br><b>File status:</b> '+(data.approval_column?'Status read from “'+esc(data.approval_column)+'”':'This sheet does not contain an approval/suspension column; publisher approval cannot be inferred from submission history')+
+  '<br><b>Detected columns:</b> '+esc(Object.entries(data.detected_columns||{}).filter(([key,value])=>value).map(([key,value])=>key.replaceAll('_',' ')+': '+value).join(' · ')||'No recognised report headers')+' · <b>Skipped rows:</b> '+count(data.skipped_rows||0)+' · <b>Rows displayed:</b> '+count(data.rows_returned||data.analyzed_backlinks)+' of '+count(data.analyzed_backlinks)+
+  '<br><b>Spam groups:</b> '+count(data.high_risk_count)+' high risk · '+count(data.review_count)+' review · '+count(data.low_risk_count)+' no clear red flag · '+count(data.insufficient_data_count)+' insufficient evidence'+
   '<br>'+esc(data.limits)+'</div>';
  const rows=backlinkAuditRows.map((item,index)=>{
   const cls=item.risk_level==='High risk'?'red':item.risk_level==='Review'||item.risk_level==='Insufficient data'?'yellow':'green';
@@ -251,18 +260,22 @@ function renderBacklinkAudit(data){
   const anchor=item.detected_anchor||item.anchor_text||'Not detected';
   const rel=item.detected_link_rel||item.link_type||'Not detected';
   const http=item.source_http_status===null||item.source_http_status===undefined?'—':'HTTP '+item.source_http_status;
-  const source='<a href="'+esc(item.source_url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.source_domain)+'</a><div class="backlink-meta">'+esc(item.source_url)+'</div><div class="backlink-meta">'+esc(http)+' · '+esc(item.page_title||'Title not detected')+'</div>';
-  const target=item.live_target_url?'<a href="'+esc(item.live_target_url)+'" target="_blank" rel="noopener noreferrer">Verified target</a>':item.target_url?'<a href="'+esc(item.target_url)+'" target="_blank" rel="noopener noreferrer">Expected target</a>':'Not supplied';
-  const placement='<span class="pill '+placementClass+'">'+esc(item.placement_status||'Not checked')+'</span><div class="backlink-meta">'+esc(item.link_state||'')+' · '+esc(http)+'</div><div class="backlink-meta">'+esc(item.verification_note||'')+'</div>';
-  return '<tr><td>'+(index+1)+'</td><td>'+source+'</td><td>'+target+'</td><td>'+esc(anchor)+'</td><td><span class="pill '+cls+'">'+esc(item.risk_level||'Not checked')+'</span><div class="backlink-meta">Score: '+esc(score)+' · '+esc(item.risk_reason||'')+'</div></td><td>'+placement+'</td><td>'+esc(liveApproval)+'</td><td>'+esc(viewsValue)+'</td><td>'+esc(item.approval_status||'Not provided')+'</td><td>'+esc(rel)+'</td></tr>';
+  const source='<a href="'+esc(item.source_url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.source_domain)+'</a><div class="backlink-meta">'+esc(item.source_url)+'</div><div class="backlink-meta">'+esc(item.page_title||'Page title not detected')+'</div>';
+  const submittedDate=item.submitted_date||'Not recorded';
+  const target=item.live_target_url?'<a href="'+esc(item.live_target_url)+'" target="_blank" rel="noopener noreferrer">Open verified target</a>':item.target_url?'<a href="'+esc(item.target_url)+'" target="_blank" rel="noopener noreferrer">Expected target</a>':'Target not set';
+  const placement='<span class="pill '+placementClass+'">'+esc(item.placement_status||'Not checked')+'</span><div class="backlink-meta">'+esc(item.link_state||'')+'</div><div class="backlink-meta">'+esc(item.verification_note||'')+'</div>';
+  const pageType=item.source_page_type||'Not classified';
+  const indexing=item.page_noindex===true?'Noindex directive detected':item.page_noindex===false?'No noindex directive observed':'Not checked';
+  const riskCell='<span class="pill '+cls+'">'+esc(item.risk_level||'Not checked')+'</span><div class="backlink-meta">Score: '+esc(score)+'</div><div class="backlink-meta">'+esc(item.risk_reason||'')+'</div>';
+  return '<tr><td>'+(index+1)+'</td><td>'+source+'</td><td>'+esc(submittedDate)+'</td><td>'+esc(pageType)+'</td><td>'+target+'</td><td>'+placement+'</td><td>'+esc(anchor)+'</td><td>'+esc(rel)+'</td><td>'+esc(http)+'</td><td>'+riskCell+'</td><td>'+esc(indexing)+'</td></tr>';
  }).join('');
- const table='<div class="card" style="margin-top:15px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><div class="paneltitle">Backlink-by-backlink results</div><div class="sub">The uploaded status and the live link check are shown separately. A 403/451 access restriction is not automatically called a suspension.</div></div><button class="btn secondary small" onclick="exportBacklinkAudit()">Export audit CSV</button></div><div class="tablewrap"><table><thead><tr><th>#</th><th>Source page</th><th>Target page</th><th>Anchor text</th><th>Spam risk</th><th>Live / suspended status</th><th>Target link found?</th><th>Views</th><th>Original status in file</th><th>Link rel</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+ const table='<div class="card" style="margin-top:15px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><div class="paneltitle">Individual submitted-page verification</div><div class="sub">Open any source URL. Results show page type, HTTP response, target-link presence, anchor, rel attribute, noindex signal and screening-only spam estimate.</div></div><button class="btn secondary small" onclick="exportBacklinkAudit()">Export full audit CSV</button></div><div class="tablewrap"><table><thead><tr><th>#</th><th>Submitted page</th><th>Submission date</th><th>Page type</th><th>Target page</th><th>Backlink status</th><th>Anchor text</th><th>Link rel</th><th>HTTP</th><th>Spam review</th><th>Indexing signal</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
  result.innerHTML=metrics+details+table;result.classList.remove('hidden');
 }
 function exportBacklinkAudit(){
  if(!backlinkAuditReport||!backlinkAuditRows.length){document.getElementById('backlink-audit-status').textContent='Analyze a file first.';return;}
- const headers=['Source URL','Source domain','Target URL','Live placement','Link state','Backlink approved?','HTTP status','Page title','Detected anchor','Spam risk','Risk score','Score type','Risk reason','Views','Original status in file','Link rel','Domain Authority','Domain Rating'];
- const values=backlinkAuditRows.map(x=>[x.source_url,x.source_domain,x.live_target_url||x.target_url,x.placement_status,x.link_state,x.backlink_approval,x.source_http_status,x.page_title,x.detected_anchor||x.anchor_text,x.risk_level,x.risk_score,x.risk_score_type,x.risk_reason,x.views,x.approval_raw||x.approval_status,x.detected_link_rel||x.link_type,x.domain_authority,x.domain_rating]);
+ const headers=['Submitted URL','Source domain','Submitted date','Page type','Target URL','Backlink status','Link state','HTTP status','Page title','Detected anchor','Link rel','Noindex detected','Spam risk level','Screening score','Score type','Risk reason','Original file status','Views','Domain Authority','Domain Rating'];
+ const values=backlinkAuditRows.map(x=>[x.source_url,x.source_domain,x.submitted_date,x.source_page_type,x.live_target_url||x.target_url,x.placement_status,x.link_state,x.source_http_status,x.page_title,x.detected_anchor||x.anchor_text,x.detected_link_rel||x.link_type,x.page_noindex,x.risk_level,x.risk_score,x.risk_score_type,x.risk_reason,x.approval_raw||x.approval_status,x.views,x.domain_authority,x.domain_rating]);
  const csv=[headers,...values].map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
  download(csv,'backlink-audit-report.csv','text/csv;charset=utf-8;');
 }
