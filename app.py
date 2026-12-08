@@ -1641,7 +1641,7 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         r'\b(buy|cheap|discount|best price|payday|casino|betting|viagra|loan offer)\b',
         flags=re.I
     )
-    high_risk_count = review_count = low_risk_count = insufficient_count = approved_count = pending_count = 0
+    high_risk_count = review_count = low_risk_count = insufficient_count = approved_count = pending_count = suspended_count = removed_count = 0
     known_views = 0
     rows_with_views = 0
     analyzed = []
@@ -1690,10 +1690,14 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
                 reasons.append('No obvious spam signal in the supplied URL and anchor fields; this is not proof that the link is safe')
 
         approval = item['approval_status']
-        if approval == 'Approved':
+        if str(approval).startswith('Approved'):
             approved_count += 1
-        elif approval == 'Pending':
+        elif str(approval).startswith('Pending'):
             pending_count += 1
+        elif str(approval).startswith('Suspended'):
+            suspended_count += 1
+        elif str(approval).startswith('Not approved'):
+            removed_count += 1
         if item['views'] is not None:
             known_views += item['views']
             rows_with_views += 1
@@ -1719,6 +1723,8 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'insufficient_data_count': insufficient_count,
         'approved_count': approved_count,
         'pending_count': pending_count,
+        'suspended_count': suspended_count,
+        'removed_count': removed_count,
         'approval_column': approval_col or '',
         'views_column': views_col or '',
         'total_known_views': known_views if views_col else None,
