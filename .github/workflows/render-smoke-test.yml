@@ -85,6 +85,7 @@ jobs:
 
           echo ""
           echo "---- Submission-log XLSX format check (Date + Submitted Link) ----"
+          python -m pip install --disable-pip-version-check --quiet openpyxl
           python - <<'PY'
           from openpyxl import Workbook
           wb = Workbook()
@@ -100,6 +101,7 @@ jobs:
             -F "site=" \
             -F "file=@/tmp/submission-log.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
             "$BASE/api/backlinks/analyze-upload" 2>/tmp/curl.err)
+          echo "XLSX upload curl diagnostics: $(cat /tmp/curl.err 2>/dev/null)"
           SHEET_OK=$(python -c 'import json; d=json.load(open("/tmp/submission-sheet.json")); c=d.get("detected_columns") or {}; r=d.get("rows") or [{}]; print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==3 and d.get("unique_source_urls")==2 and d.get("duplicate_source_rows")==1 and d.get("target_site")=="client-example.org" and c.get("source_url")=="Submitted Link" and c.get("submission_date")=="Date" and r[0].get("source_page_type")=="Directory listing page" else 0)' 2>/dev/null || echo 0)
           echo "Submission-log XLSX: HTTP $SHEET_CODE; expected result: $SHEET_OK"
           echo "Submission-log XLSX response: $(head -c 1000 /tmp/submission-sheet.json 2>/dev/null)"
@@ -150,5 +152,9 @@ jobs:
           fi
           if [ "$VERIFY_OK" -ne 1 ]; then
             echo "ERROR: Live backlink verification endpoint did not return a checked source page."
+            exit 1
+          fi
+          if [ "$SHEET_OK" -ne 1 ]; then
+            echo "ERROR: The Date + Submitted Link Excel import regression test failed."
             exit 1
           fi
