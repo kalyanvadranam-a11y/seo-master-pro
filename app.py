@@ -1075,57 +1075,162 @@ def _backlink_decode_text(raw):
             continue
     raise ValueError('Could not decode this file as text.')
 
+def _backlink_header_row_score(values):
+    cells = [' '.join(re.sub(r'[^a-z0-9]+', ' ', str(value or '').lower()).split()) for value in values]
+    score = 0
+    for cell in cells:
+        if not cell:
+            continue
+        if cell in {'url', 'page url', 'source', 'from'}:
+            score = max(score, 10)
+        if (any(word in cell for word in ('source', 'referring', 'referrer', 'linking', 'backlink', 'page referrer', 'from '))
+                and any(word in cell for word in ('url', 'page', 'domain', 'link'))):
+            score = max(score, 12)
+        if any(word in cell for word in ('target', 'destination', 'linked page', 'to url', 'link target')):
+            score += 5
+        if any(word in cell for word in ('anchor', 'link text')):
+            score += 3
+        if any(word in cell for word in ('spam', 'toxic', 'toxicity', 'risk score')):
+            score += 3
+        if any(word in cell for word in ('status', 'approval', 'lost', 'suspended', 'live')):
+            score += 2
+        if any(word in cell for word in ('view', 'visit', 'session', 'click')):
+            score += 1
+    return score
+
+
+def _backlink_find_header_index(grid, scan_limit=50):
+    best_index, best_score = None, 0
+    for index, values in enumerate(grid[:scan_limit]):
+        if not values or not any(value is not None and str(value).strip() for value in values):
+            continue
+        score = _backlink_header_row_score(values)
+        if score > best_score:
+            best_index, best_score = index, score
+    return best_index, best_score
+
+
+def _backlink_unique_headers(values):
+    headers, counts = [], {}
+    for index, value in enumerate(values):
+        label = str(value).strip() if value is not None else ''
+        if not label:
+            label = f'Column {index + 1}'
+        counts[label] = counts.get(label, 0) + 1
+        headers.append(label if counts[label] == 1 else f'{label} ({counts[label]})')
+    return headers
+
+
+def _backlink_grid_to_rows(grid):
+    grid = [list(row) for row in grid]
+    header_index, score = _backlink_find_header_index(grid)
+    if header_index is None:
+        header_index = next((i for i, row in enumerate(grid)
+                             if row and any(value is not None and str(value).strip() for value in row)), None)
+    if header_index is None:
+        return [], [], 0
+    headers = _backlink_unique_headers(grid[header_index])
+    rows = []
+    for values in grid[header_index + 1:]:
+        if not values or not any(value is not None and str(value).strip() for value in values):
+            continue
+        rows.append({
+            headers[index]: ('' if index >= len(values) or values[index] is None else str(values[index]).strip())
+            for index in range(len(headers))
+        })
+        if len(rows) > 100000:
+            raise HTTPException(413, 'The document contains more than 100,000 backlink rows. Upload a smaller report.')
+    return rows, headers, score
+
+
+def _backlink_split_layout_line(line):
+    if '|' in line:
+        return [part.strip() for part in line.split('|')]
+    if '\t' in line:
+        return [part.strip() for part in line.split('\t')]
+    if re.search(r'\s{2,}', line):
+        return [part.strip() for part in re.split(r'\s{2,}', line.strip())]
+    return [part.strip() for part in re.split(r'\s*,\s*', line.strip())]
+
+
 def _backlink_urls_from_text(text):
-    found = re.findall(r'https?://[^\s<>"\']+|www\.[^\s<>"\']+', text or '', flags=re.I)
-    cleaned = []
-    seen = set()
-    for value in found:
-        value = value.strip().rstrip('.,;:)]}')
-        url = clean_http_url(value)
-        if url and url not in seen:
-            seen.add(url)
-            cleaned.append(url)
-    return [{'Source URL': url} for url in cleaned], ['Source URL']
+    lines = [line.strip() for line in (text or '').splitlines() if line.strip()]
+    layout_rows = [_backlink_split_layout_line(line) for line in lines]
+    header_index, header_score = _backlink_find_header_index(layout_rows)
+    if header_index is not None and header_score >= 10:
+        structured, headers, _ = _backlink_grid_to_rows(layout_rows)
+        if structured:
+            url_pattern = re.compile(r'(?:https?://|www\.)[^\s<>"\']+', re.I)
+            structured = [row for row in structured if any(url_pattern.search(str(value or '')) for value in row.values())]
+            if structured:
+                return structured, headers
+    paired, single, seen = [], [], set()
+    url_pattern = re.compile(r'https?://[^\s<>"\']+|www\.[^\s<>"\']+', re.I)
+    for line in lines:
+        clean = []
+        for value in url_pattern.findall(line):
+            url = clean_http_url(value.strip().rstrip('.,;:)]}'))
+            if url and url not in clean:
+                clean.append(url)
+        if len(clean) >= 2:
+            key = (clean[0], clean[1])
+            if key not in seen:
+                seen.add(key)
+                paired.append({'Source URL': clean[0], 'Target URL': clean[1]})
+        elif len(clean) == 1 and clean[0] not in seen:
+            seen.add(clean[0])
+            single.append({'Source URL': clean[0]})
+    if paired:
+        paired.extend(single)
+        return paired, ['Source URL', 'Target URL']
+    return single, ['Source URL'] if single else []
+
 
 def _read_backlink_rows(filename, raw):
     ext = Path(filename or '').suffix.lower()
-    rows = []
-    headers = []
     if ext in ('.csv', '.tsv', '.txt'):
         content = _backlink_decode_text(raw)
         if ext == '.txt':
             rows, headers = _backlink_urls_from_text(content)
-            return rows, headers, 'Text URL extraction' if rows else 'Text file'
+            return rows, headers, 'Text URL/table extraction' if headers else 'Text file'
         try:
             dialect = csv.Sniffer().sniff(content[:8192], delimiters=',;\t|')
         except Exception:
             dialect = csv.excel_tab if ext == '.tsv' else csv.excel
-        reader = csv.DictReader(io.StringIO(content), dialect=dialect)
-        headers = [str(h).strip() for h in (reader.fieldnames or []) if h is not None]
-        if headers:
-            for row in reader:
-                rows.append({str(k).strip(): str(v or '').strip() for k, v in row.items() if k is not None})
-            return rows, headers, 'Delimited text'
+        grid = list(csv.reader(io.StringIO(content), dialect=dialect))
+        rows, headers, score = _backlink_grid_to_rows(grid)
+        if rows and headers:
+            return rows, headers, 'Delimited table' if score >= 10 else 'Delimited text (header inferred)'
         rows, headers = _backlink_urls_from_text(content)
-        return rows, headers, 'Text URL extraction' if rows else 'Delimited text'
+        return rows, headers, 'Delimited URL/table extraction' if headers else 'Delimited text'
 
     if ext == '.xlsx':
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
         try:
-            sheet = workbook.active
-            grid = sheet.iter_rows(values_only=True)
-            header_row = None
-            for values in grid:
-                if values and any(value is not None and str(value).strip() for value in values):
-                    header_row = list(values)
-                    break
-            if header_row is None:
+            best_sheet, best_score, best_header_index = None, -1, None
+            for sheet in workbook.worksheets:
+                prefix, iterator = [], sheet.iter_rows(values_only=True)
+                for _ in range(50):
+                    try:
+                        prefix.append(next(iterator))
+                    except StopIteration:
+                        break
+                header_index, score = _backlink_find_header_index(prefix)
+                if header_index is None:
+                    header_index = next((i for i, row in enumerate(prefix)
+                                         if row and any(value is not None and str(value).strip() for value in row)), None)
+                if header_index is not None and score > best_score:
+                    best_sheet, best_score, best_header_index = sheet, score, header_index
+            if best_sheet is None:
+                return [], [], 'Excel workbook (no table found)'
+            header_values = next(best_sheet.iter_rows(min_row=best_header_index + 1,
+                                                       max_row=best_header_index + 1, values_only=True), None)
+            if header_values is None:
                 return [], [], 'Excel workbook'
-            headers = [
-                str(value).strip() if value is not None and str(value).strip() else f'Column {index + 1}'
-                for index, value in enumerate(header_row)
-            ]
-            for values in grid:
+            headers, rows = _backlink_unique_headers(header_values), []
+            for row_number, values in enumerate(best_sheet.iter_rows(values_only=True), start=1):
+                if row_number <= best_header_index + 1:
+                    continue
                 values = list(values)
                 if not any(value is not None and str(value).strip() for value in values):
                     continue
@@ -1135,40 +1240,40 @@ def _read_backlink_rows(filename, raw):
                 })
                 if len(rows) > 100000:
                     raise HTTPException(413, 'The workbook contains more than 100,000 rows. Upload a smaller report.')
+            return rows, headers, 'Excel workbook · '+str(best_sheet.title)
         finally:
             workbook.close()
-        return rows, headers, 'Excel workbook'
 
     if ext == '.docx':
         document = DocxDocument(io.BytesIO(raw))
+        best, best_score = None, -1
         for table in document.tables:
             table_rows = [[cell.text.strip() for cell in row.cells] for row in table.rows]
-            if len(table_rows) >= 2:
-                candidate_headers = [
-                    value if value else f'Column {index + 1}'
-                    for index, value in enumerate(table_rows[0])
-                ]
-                if not headers:
-                    headers = candidate_headers
-                for values in table_rows[1:]:
-                    rows.append({
-                        headers[index]: values[index] if index < len(values) else ''
-                        for index in range(len(headers))
-                    })
-        if rows:
-            return rows, headers, 'Word document table'
+            header_index, score = _backlink_find_header_index(table_rows)
+            if header_index is not None and score > best_score:
+                best, best_score = table_rows, score
+        if best:
+            rows, headers, _ = _backlink_grid_to_rows(best)
+            if rows:
+                return rows, headers, 'Word document table'
         text = '\n'.join(paragraph.text for paragraph in document.paragraphs)
         rows, headers = _backlink_urls_from_text(text)
-        return rows, headers, 'Word document URL extraction'
+        return rows, headers, 'Word document URL/table extraction'
 
     if ext == '.pdf':
         reader = PdfReader(io.BytesIO(raw))
-        text = '\n'.join(page.extract_text() or '' for page in reader.pages)
-        rows, headers = _backlink_urls_from_text(text)
-        return rows, headers, 'PDF URL extraction'
+        page_text = []
+        for page in reader.pages:
+            try:
+                page_text.append(page.extract_text(extraction_mode='layout') or '')
+            except TypeError:
+                page_text.append(page.extract_text() or '')
+            except Exception:
+                page_text.append(page.extract_text() or '')
+        rows, headers = _backlink_urls_from_text('\n'.join(page_text))
+        return rows, headers, 'PDF table/URL extraction'
 
-    raise HTTPException(400, 'Supported files: CSV, TSV, TXT, XLSX, DOCX and PDF.')
-
+    raise HTTPException(400, 'Supported files: CSV, TSV, TXT, XLSX, Word and PDF.')
 def _backlink_metric_number(value):
     text = str(value or '').strip().lower().replace(',', '').replace(' ', '')
     if not text or text in {'-', '—', 'n/a', 'na', 'not available', 'none'}:
@@ -1187,12 +1292,14 @@ def _backlink_approval(value):
     text = re.sub(r'\s+', ' ', str(value or '').strip().lower())
     if not text:
         return 'Not provided'
-    if any(term in text for term in ('not approved', 'unapproved', 'rejected', 'declined', 'disapproved', 'removed', 'denied')):
-        return 'Not approved'
-    if text in {'approved', 'accepted', 'published', 'live', 'active', 'yes', 'true', '1', 'verified'}:
-        return 'Approved'
+    if any(term in text for term in ('suspend', 'disabled', 'deactivated', 'blocked', 'banned')):
+        return 'Suspended / disabled'
+    if any(term in text for term in ('not approved', 'unapproved', 'rejected', 'declined', 'disapproved', 'removed', 'denied', 'lost', 'broken', 'deleted', 'not found', 'inactive')):
+        return 'Not approved / removed'
+    if text in {'approved', 'accepted', 'published', 'live', 'active', 'yes', 'true', '1', 'verified', 'follow'}:
+        return 'Approved / active'
     if any(term in text for term in ('approved', 'accepted', 'published', 'live', 'active', 'verified')):
-        return 'Approved'
+        return 'Approved / active'
     if any(term in text for term in ('pending', 'submitted', 'awaiting', 'in review', 'to review', 'review')):
         return 'Pending'
     return 'Unclear: ' + str(value).strip()[:60]
@@ -1235,34 +1342,61 @@ def _verify_backlink_source(item, fallback_target_domain=''):
     target_value = target_url or (('https://' + fallback_target_domain) if fallback_target_domain else '')
     target_domain = host_of(target_value) if target_value else ''
     if not source_url:
-        return {'placement_status':'Invalid source URL','source_http_status':None,
-                'backlink_approval':'UNKNOWN — invalid source URL',
-                'risk_level':'Insufficient data','risk_reason':'No valid source page URL was supplied.'}
-    fetched = _safe_read_url(source_url, max_bytes=450000,
-                             accept='text/html,application/xhtml+xml,*/*', timeout=4)
+        return {'placement_status':'Invalid source URL','link_state':'Unknown',
+                'backlink_approval':'UNKNOWN — invalid source URL','source_http_status':None,
+                'risk_level':'Insufficient data','risk_score':None,
+                'risk_reason':'No valid referring/source page URL was supplied.'}
+    fetched = _safe_read_url(source_url, max_bytes=650000,
+                             accept='text/html,application/xhtml+xml,*/*', timeout=5)
     status, content_type = fetched.get('status'), str(fetched.get('content_type') or '').lower()
     base = {'source_http_status':status,'checked_url':fetched.get('url') or source_url,
             'page_title':'','detected_anchor':'','detected_link_rel':'',
             'outbound_link_count':0,'page_noindex':None,'placement_status':'Could not verify',
-            'backlink_approval':'UNKNOWN — could not verify','live_target_url':'',
-            'target_url':target_url or target_value}
+            'link_state':'Unknown','backlink_approval':'UNKNOWN — could not verify',
+            'live_target_url':'','target_url':target_url or target_value}
     if status is None:
         base.update({'verification_note':str(fetched.get('error') or 'Source page did not respond')[:180],
-                     'risk_level':'Insufficient data',
-                     'risk_reason':'The source page could not be fetched; this is not evidence that it is spam.'})
+                     'risk_level':'Insufficient data','risk_score':None,
+                     'risk_reason':'The source page could not be fetched. This does not prove the link is spam or suspended.'})
+        return base
+    if status in (404, 410):
+        base.update({'placement_status':'Source page removed (HTTP '+str(status)+')',
+                     'link_state':'Removed / unavailable',
+                     'backlink_approval':'NO — source page removed',
+                     'verification_note':'The referring page returned HTTP '+str(status)+'.',
+                     'risk_level':'Review','risk_score':None,
+                     'risk_reason':'The referring page is no longer available. Its old backlink cannot be confirmed.'})
+        return base
+    if status in (403, 451):
+        base.update({'placement_status':'Source page blocked/restricted (HTTP '+str(status)+')',
+                     'link_state':'Access restricted — possible suspension',
+                     'backlink_approval':'UNKNOWN — page access restricted',
+                     'verification_note':'The source server restricted this check. This is not proof that the domain or backlink is suspended.',
+                     'risk_level':'Review','risk_score':None,
+                     'risk_reason':'Access was blocked or restricted; link presence and spam quality cannot be confirmed.'})
+        return base
+    if status == 429:
+        base.update({'placement_status':'Source page rate-limited (HTTP 429)',
+                     'link_state':'Rate limited — not verified',
+                     'backlink_approval':'UNKNOWN — retry later',
+                     'verification_note':'The source server rate-limited the audit request.',
+                     'risk_level':'Insufficient data','risk_score':None,
+                     'risk_reason':'This page could not be audited because the server rate-limited the request.'})
         return base
     if status < 200 or status >= 300:
-        base.update({'placement_status':'Source page unavailable',
+        base.update({'placement_status':'Source page unavailable (HTTP '+str(status)+')',
+                     'link_state':'Unavailable',
                      'backlink_approval':'UNKNOWN — source page unavailable',
                      'verification_note':'Source page returned HTTP '+str(status),
-                     'risk_level':'Review',
-                     'risk_reason':'The referring page did not return a successful HTTP response. Check whether the backlink was removed or the page moved.'})
+                     'risk_level':'Review','risk_score':None,
+                     'risk_reason':'The referring page did not return a successful HTTP response.'})
         return base
     if 'html' not in content_type:
         base.update({'placement_status':'Not an HTML page',
+                     'link_state':'Not checked',
                      'backlink_approval':'UNKNOWN — not an HTML page',
                      'verification_note':'Content-Type: '+(content_type or 'not provided'),
-                     'risk_level':'Review',
+                     'risk_level':'Review','risk_score':None,
                      'risk_reason':'The source URL does not currently return an HTML page.'})
         return base
     parser = BacklinkLivePageParser()
@@ -1273,66 +1407,86 @@ def _verify_backlink_source(item, fallback_target_domain=''):
         pass
     title = ' '.join(parser.title_parts).strip()[:240]
     page_text = ' '.join(parser.text_parts).lower()
-    all_text = (source_url+' '+title+' '+page_text[:100000]).lower()
+    all_text = (source_url+' '+title+' '+page_text[:120000]).lower()
     robots = (parser.meta_robots+' '+str(fetched.get('x_robots_tag') or '')).lower()
     noindex = bool(re.search(r'\b(noindex|none)\b', robots))
-    matching = []
+    matching, same_domain_links = [], []
+    target_parsed = urlparse(target_value) if target_value else None
+    target_path = ((target_parsed.path or '/').rstrip('/') or '/') if target_parsed else '/'
+    exact_target = bool(target_parsed and target_path != '/')
     if target_domain:
         for link in parser.links:
             absolute = urljoin(fetched.get('url') or source_url, link.get('href') or '')
+            parsed_link = urlparse(absolute)
             host = host_of(absolute)
             if host == target_domain or host.endswith('.'+target_domain):
-                matching.append({'url':absolute,'anchor':link.get('text') or '', 'rel':link.get('rel') or ''})
-    base.update({'page_title':title,'outbound_link_count':len(parser.links),'page_noindex':noindex})
+                item_link = {'url':absolute,'anchor':link.get('text') or '', 'rel':link.get('rel') or ''}
+                same_domain_links.append(item_link)
+                if not exact_target or (parsed_link.path.rstrip('/') or '/') == target_path:
+                    matching.append(item_link)
+    base.update({'page_title':title,'outbound_link_count':len(parser.links),
+                 'page_noindex':noindex,'same_domain_link_count':len(same_domain_links)})
     if not target_domain:
-        base.update({
-            'placement_status':'Target URL missing',
-            'backlink_approval':'UNKNOWN — add a target URL in the file',
-            'verification_note':'Source page was opened, but neither this row nor the optional target field supplied the website that the backlink should point to.'
-        })
+        base.update({'placement_status':'Target URL missing','link_state':'Target unknown',
+                     'backlink_approval':'UNKNOWN — add a target URL in the file',
+                     'verification_note':'The source page was opened, but this row and the optional target field do not identify the destination website.'})
     elif matching:
         chosen = next((x for x in matching if x['anchor']), matching[0])
         rels = set(chosen['rel'].split())
         rel = 'nofollow' if 'nofollow' in rels else ('sponsored' if 'sponsored' in rels else ('ugc' if 'ugc' in rels else 'dofollow (observed)'))
-        base.update({'placement_status':'Backlink found live',
-                     'backlink_approval':'YES — link found live',
-                     'live_target_url':chosen['url'],
+        base.update({'placement_status':'Backlink found live','link_state':'Live / present',
+                     'backlink_approval':'YES — target link found live','live_target_url':chosen['url'],
                      'detected_anchor':chosen['anchor'],'detected_link_rel':rel,
-                     'verification_note':str(len(matching))+' link(s) to '+target_domain+' found in returned HTML'})
+                     'verification_note':str(len(matching))+' link(s) to the expected target found in returned HTML'})
+    elif exact_target and same_domain_links:
+        base.update({'placement_status':'Target page mismatch','link_state':'Different page on same domain linked',
+                     'backlink_approval':'NO — expected target page not linked',
+                     'verification_note':str(len(same_domain_links))+' link(s) to the target domain were found, but none pointed to the exact Target URL path in the uploaded row.'})
     else:
-        base.update({'placement_status':'Target link not found',
+        base.update({'placement_status':'Target link not found','link_state':'Not found / possibly removed',
                      'backlink_approval':'NO — target link not found',
-                     'verification_note':'No link to '+target_domain+' was found in returned HTML. JavaScript-rendered links may not be visible to this check.'})
+                     'verification_note':'No link to the expected target was found in returned HTML. JavaScript-rendered links may not be visible to this check.'})
     risk_score = item.get('spam_score')
-    reasons = []
-    if risk_score is not None:
-        risk_score = max(0,min(100,int(risk_score)))
-        reasons.append('Uploaded spam/toxicity score: '+str(risk_score))
+    reasons, uploaded_score = [], risk_score is not None
+    if uploaded_score:
+        risk_score = max(0, min(100, int(round(float(risk_score)))))
+        reasons.append('Uploaded spam/toxicity score: '+str(risk_score)+'/100')
     else:
         risk_score = 0
-        risky = set(re.findall(r'\b(casino|gambling|poker|sports betting|adult|porn|xxx|viagra|levitra|payday loan|essay writing)\b',all_text))
+        risky = set(re.findall(r'\b(casino|gambling|poker|sports betting|adult|porn|xxx|viagra|levitra|payday loan|essay writing|online betting|crypto casino)\b',all_text))
         if risky:
-            risk_score += min(75,35*len(risky))
-            reasons.append('Suspicious commercial or adult/gambling terms appear on the source page')
+            risk_score += min(70, 25*len(risky))
+            reasons.append('Risk-related commercial/adult/gambling terms detected on the source page')
         if len(parser.links) >= 120:
-            risk_score += 25
-            reasons.append('Source page has an unusually large number of outgoing links ('+str(len(parser.links))+')')
+            risk_score += 20
+            reasons.append('Unusually large number of outgoing links ('+str(len(parser.links))+')')
+        elif len(parser.links) >= 60:
+            risk_score += 10
+            reasons.append('High number of outgoing links ('+str(len(parser.links))+')')
         anchor = (next((x['anchor'] for x in matching if x['anchor']),'') if matching else str(item.get('anchor_text') or '')).lower()
-        if re.search(r'\b(cheap|buy now|casino|betting|payday|viagra|best price)\b',anchor):
+        if re.search(r'\b(cheap|buy now|casino|betting|payday|viagra|best price|loan offer)\b',anchor):
             risk_score += 15
-            reasons.append('Commercially aggressive anchor text')
-        risk_score = min(100,risk_score)
-    if noindex: reasons.append('Source page has a noindex directive; this affects SEO value but is not proof of spam')
-    if target_domain and not matching: reasons.append('The target backlink was not found in the returned source-page HTML')
-    if not target_domain: reasons.append('No target URL was supplied, so backlink placement cannot be confirmed')
-    if risk_score >= 60:
-        level = 'High risk'
-    elif risk_score >= 25 or noindex or (target_domain and not matching) or not target_domain:
-        level = 'Review'
-    else:
-        level = 'No clear red flag'
-    reason = '; '.join(reasons) if reasons else 'Live source page returned the target link and no strong spam signal was detected. This is not a guarantee of link quality.'
-    base.update({'risk_level':level,'risk_score':risk_score,'risk_reason':reason})
+            reasons.append('Aggressive commercial or suspicious anchor text')
+        repeat_count = int(item.get('anchor_repeat_count') or 0)
+        if repeat_count >= 5 and re.search(r'\b(buy|cheap|casino|betting|loan|viagra|best price)\b',anchor):
+            risk_score += 15
+            reasons.append('Repeated commercial anchor text used '+str(repeat_count)+' times in the uploaded file')
+        if target_domain and not matching:
+            risk_score += 10
+            reasons.append('Expected backlink was not found on the source page; this is a link-status signal, not by itself proof of spam')
+        if noindex:
+            risk_score += 10
+            reasons.append('Source page has a noindex directive')
+        risk_score = min(100, risk_score)
+    if noindex and 'Source page has a noindex directive' not in reasons:
+        reasons.append('Source page has a noindex directive; this affects SEO value but is not proof of spam')
+    if item.get('approval_status') == 'Suspended / disabled':
+        reasons.append('The uploaded report marks this backlink or listing as suspended/disabled')
+    level = 'High risk' if risk_score >= 60 else ('Review' if risk_score >= 25 else 'No clear red flag')
+    reason = '; '.join(reasons) if reasons else 'No strong spam signal was detected in the returned page and link attributes. This is a screening estimate, not a third-party toxicity score.'
+    base.update({'risk_level':level,'risk_score':risk_score,
+                 'risk_score_type':'Uploaded provider score' if uploaded_score else 'Estimated screening score',
+                 'risk_reason':reason})
     if not item.get('anchor_text') and base.get('detected_anchor'):
         base['anchor_text'] = base['detected_anchor']
     if (not item.get('link_type') or item.get('link_type')=='Not provided') and base.get('detected_link_rel'):
@@ -1394,7 +1548,8 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
     source_col = header_lookup(headers, [
         'Linking page', 'Linking page URL', 'Source URL', 'Source page', 'Source page URL',
         'Page referrer', 'Full referrer', 'Referrer URL', 'Referral URL', 'Referring page URL',
-        'Referring page', 'Referring URL', 'Backlink URL',
+        'Referring page', 'Referring URL', 'Backlink URL', 'Backlink source', 'Source link',
+        'From URL', 'From page', 'Referring page address', 'Linking URL',
         'URL', 'Page URL', 'Referring domain', 'Source domain', 'Domain'
     ])
     if not source_col:
@@ -1412,21 +1567,24 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
 
     target_col = header_lookup(headers, [
         'Target URL', 'Target page', 'Target page URL', 'Destination URL', 'Destination page URL',
-        'Linked page', 'Linked URL', 'Target URL if different', 'To URL', 'To page',
-        'Destination page', 'Link destination', 'Link target', 'URL target'
+        'Target', 'Target page address', 'Target URL (destination)', 'Linked page',
+        'Linked URL', 'Target URL if different', 'To URL', 'To page', 'URL to',
+        'Destination page', 'Link destination', 'Link target', 'URL target', 'Target site URL'
     ])
     anchor_col = header_lookup(headers, ['Anchor text', 'Anchor', 'Linking text', 'Link text'])
     spam_col = header_lookup(headers, [
-        'Spam score', 'SpamScore', 'Spam risk score', 'Toxicity score', 'Toxic score',
-        'Toxicity', 'Spam risk'
+        'Spam score', 'SpamScore', 'Spam risk score', 'Spam score 0-100',
+        'Toxicity score', 'Toxic score', 'Toxic Score', 'Toxicity',
+        'Backlink toxicity', 'Toxicity rating', 'Spam risk'
     ])
     views_col = header_lookup(headers, [
         'Page views', 'Views', 'Screen page views', 'screenPageViews', 'Referral visits',
         'Referral sessions', 'Referral traffic visits', 'Visits', 'Sessions'
     ])
     approval_col = header_lookup(headers, [
-        'Approval status', 'Approval', 'Approved status', 'Approved', 'Link status',
-        'Placement status', 'Review status', 'Status'
+        'Approval status', 'Approval', 'Approved status', 'Approved',
+        'Backlink status', 'Link status', 'Live status', 'Placement status',
+        'Review status', 'Suspended status', 'State', 'Lost status', 'Status'
     ])
     link_type_col = header_lookup(headers, ['Link type', 'Follow status', 'Rel', 'Link attribute'])
     da_col = header_lookup(headers, ['Domain authority', 'DA', 'Moz DA'])
@@ -1566,6 +1724,18 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'total_known_views': known_views if views_col else None,
         'rows_with_view_count': rows_with_views,
         'spam_score_column': spam_col or '',
+        'detected_columns': {
+            'source_url': source_col or '',
+            'target_url': target_col or '',
+            'anchor_text': anchor_col or '',
+            'spam_score': spam_col or '',
+            'views_or_visits': views_col or '',
+            'link_status': approval_col or '',
+            'link_type': link_type_col or '',
+            'domain_authority': da_col or '',
+            'domain_rating': dr_col or ''
+        },
+        'skipped_rows': max(0, len(source_rows) - len(normalized)),
         'risk_method': 'Uploaded spam/toxicity scores when present; otherwise, after live verification, a limited check of source-page content, outgoing-link count, anchor text and noindex signals. This is not a proprietary third-party spam score or proof of a Google penalty.',
         'limits': 'Page views require a views/visits column or an analytics export. Publisher approval requires an explicit approval field; a live backlink is reported separately. Some sites block automated checks or render links with JavaScript, so an unchecked link is not automatically spam.',
         'rows_returned': min(len(analyzed), 1000),
