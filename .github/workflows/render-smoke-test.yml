@@ -82,7 +82,28 @@ jobs:
           HEADER_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-header.json")); r=(d.get("rows") or [{}])[0]; c=d.get("detected_columns") or {}; print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==1 and c.get("source_url")=="Referring page URL" and c.get("target_url")=="Target URL" and c.get("spam_score")=="Toxic Score" and c.get("link_status")=="Status" and d.get("suspended_count")==1 and r.get("spam_score")==82 else 0)' 2>/dev/null || echo 0)
           echo "Preamble/header and suspended-status detection: HTTP $HEADER_CODE; expected result: $HEADER_OK"
           echo "Detected columns: $(python -c 'import json; print(json.load(open("/tmp/backlink-header.json")).get("detected_columns", {}))' 2>/dev/null)"
-          
+
+          echo ""
+          echo "---- Submission-log XLSX format check (Date + Submitted Link) ----"
+          python - <<'PY'
+          from openpyxl import Workbook
+          wb = Workbook()
+          ws = wb.active
+          ws.title = "Backlink Sheet"
+          ws.append(["Date", "Submitted Link", None, "Extra target URL"])
+          ws.append(["Nov 1 2026", "https://directory.example/listings12345/sample", None, "https://client-example.org/"])
+          ws.append([None, "https://blog.example/story/sample", None, "https://client-example.org/about/"])
+          ws.append([None, "https://directory.example/listings12345/sample", None, None])
+          wb.save("/tmp/submission-log.xlsx")
+          PY
+          SHEET_CODE=$(curl -L -sS --max-time 30 -o /tmp/submission-sheet.json -w "%{http_code}" \
+            -F "site=" \
+            -F "file=@/tmp/submission-log.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+            "$BASE/api/backlinks/analyze-upload" 2>/tmp/curl.err)
+          SHEET_OK=$(python -c 'import json; d=json.load(open("/tmp/submission-sheet.json")); c=d.get("detected_columns") or {}; r=d.get("rows") or [{}]; print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==3 and d.get("unique_source_urls")==2 and d.get("duplicate_source_rows")==1 and d.get("target_site")=="client-example.org" and c.get("source_url")=="Submitted Link" and c.get("submission_date")=="Date" and r[0].get("source_page_type")=="Directory listing page" else 0)' 2>/dev/null || echo 0)
+          echo "Submission-log XLSX: HTTP $SHEET_CODE; expected result: $SHEET_OK"
+          echo "Submission-log XLSX response: $(head -c 1000 /tmp/submission-sheet.json 2>/dev/null)"
+
           echo ""
           echo "---- Live backlink verification endpoint check ----"
           VERIFY_CODE=$(curl -L -sS --max-time 30 -o /tmp/backlink-verify.json -w "%{http_code}" \
