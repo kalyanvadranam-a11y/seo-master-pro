@@ -67,6 +67,21 @@ jobs:
           AUDIT_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-audit.json")); print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==3 and d.get("high_risk_count")==1 and d.get("approved_count")==1 and d.get("total_known_views")==153 else 0)' 2>/dev/null || echo 0)
           echo "Backlink audit upload: HTTP $AUDIT_CODE; expected summary match: $AUDIT_OK"
           echo "Backlink audit response: $(head -c 1200 /tmp/backlink-audit.json 2>/dev/null)"
+
+          echo ""
+          echo "---- Backlink report header-detection and suspended-status check ----"
+          cat > /tmp/backlink-audit-preamble.csv <<'CSV'
+          Backlink report export
+          Referring page URL,Target URL,Anchor text,Toxic Score,Visits,Status
+          https://example.com/referring-page,https://iskalyanjobs.com/jobs,cheap casino bonus,82,22,Suspended
+          CSV
+          HEADER_CODE=$(curl -L -sS --max-time 30 -o /tmp/backlink-header.json -w "%{http_code}" \
+            -F "site=" \
+            -F "file=@/tmp/backlink-audit-preamble.csv;type=text/csv" \
+            "$BASE/api/backlinks/analyze-upload" 2>/tmp/curl.err)
+          HEADER_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-header.json")); r=(d.get("rows") or [{}])[0]; c=d.get("detected_columns") or {}; print(1 if d.get("ok") is True and d.get("analyzed_backlinks")==1 and c.get("source_url")=="Referring page URL" and c.get("target_url")=="Target URL" and c.get("spam_score")=="Toxic Score" and c.get("link_status")=="Status" and d.get("suspended_count")==1 and r.get("spam_score")==82 else 0)' 2>/dev/null || echo 0)
+          echo "Preamble/header and suspended-status detection: HTTP $HEADER_CODE; expected result: $HEADER_OK"
+          echo "Detected columns: $(python -c 'import json; print(json.load(open("/tmp/backlink-header.json")).get("detected_columns", {}))' 2>/dev/null)"
           
           echo ""
           echo "---- Live backlink verification endpoint check ----"
