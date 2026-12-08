@@ -1067,6 +1067,38 @@ def header_lookup(headers, aliases):
     return None
 
 
+def _backlink_source_page_type(url, title='', page_text=''):
+    """Classify a submitted URL; this is a URL/content category, not an approval verdict."""
+    parsed = urlparse(str(url or ''))
+    path = (parsed.path or '').lower()
+    query = (parsed.query or '').lower()
+    host = (parsed.hostname or '').lower()
+    title_text = str(title or '').lower()
+    body = str(page_text or '').lower()
+
+    if any(token in path for token in ('/payment.php', '/submit-link-result/', '/submitted.php', '/success')):
+        return 'Submission confirmation / payment page'
+    if (any(token in path for token in ('/submit', '/cgi-bin/', '/request-review', '/add-url', '/add-site'))
+            or 'submit=' in query):
+        return 'Submission / review form'
+    if any(token in query for token in ('q=', 'query=', 'search=')) or path.endswith('/web/q'):
+        return 'Search results / query page'
+    if re.search(r'/listings?\d+', path) or '/listing' in path:
+        return 'Directory listing page'
+    if any(token in path for token in ('/story/', '/article/', '/post/', '/answer/')) or any(
+            token in host for token in ('tumblr.com', 'blogspot.', 'blogfreely.net', 'justpaste.it',
+                                        'quora.com', 'blogpixi.com', 'bloggip.com', 'blogdemls.com',
+                                        'shoutmyblog.com', 'ouyawiki.com')):
+        return 'Article / blog / social post'
+    if any(token in path for token in ('/members/', '/member/', '/profile/')):
+        return 'Profile / member page'
+    if any(phrase in title_text for phrase in ('submit your site', 'submit your link', 'add your website', 'add url')):
+        return 'Submission / review form'
+    if any(phrase in body[:18000] for phrase in ('submit your website', 'submit your link', 'add your website')):
+        return 'Submission / review form'
+    return 'Other page / needs review'
+
+
 def _backlink_decode_text(raw):
     for encoding in ('utf-8-sig', 'utf-8', 'cp1252', 'latin-1'):
         try:
@@ -1083,6 +1115,8 @@ def _backlink_header_row_score(values):
             continue
         if cell in {'url', 'page url', 'source', 'from'}:
             score = max(score, 10)
+        if any(phrase in cell for phrase in ('submitted link', 'submitted url', 'submitted page', 'listing url', 'submission url')):
+            score = max(score, 13)
         if (any(word in cell for word in ('source', 'referring', 'referrer', 'linking', 'backlink', 'page referrer', 'from '))
                 and any(word in cell for word in ('url', 'page', 'domain', 'link'))):
             score = max(score, 12)
@@ -1350,7 +1384,8 @@ def _verify_backlink_source(item, fallback_target_domain=''):
                              accept='text/html,application/xhtml+xml,*/*', timeout=5)
     status, content_type = fetched.get('status'), str(fetched.get('content_type') or '').lower()
     base = {'source_http_status':status,'checked_url':fetched.get('url') or source_url,
-            'page_title':'','detected_anchor':'','detected_link_rel':'',
+            'page_title':'','source_page_type':_backlink_source_page_type(source_url),
+            'detected_anchor':'','detected_link_rel':'',
             'outbound_link_count':0,'page_noindex':None,'placement_status':'Could not verify',
             'link_state':'Unknown','backlink_approval':'UNKNOWN — could not verify',
             'live_target_url':'','target_url':target_url or target_value}
@@ -1408,8 +1443,25 @@ def _verify_backlink_source(item, fallback_target_domain=''):
     title = ' '.join(parser.title_parts).strip()[:240]
     page_text = ' '.join(parser.text_parts).lower()
     all_text = (source_url+' '+title+' '+page_text[:120000]).lower()
+    base['source_page_type'] = _backlink_source_page_type(source_url, title, page_text)
     robots = (parser.meta_robots+' '+str(fetched.get('x_robots_tag') or '')).lower()
     noindex = bool(re.search(r'\b(noindex|none)\b', robots))
+    suspension_phrases = (
+        'this account has been suspended', 'the account has been suspended',
+        'account is currently suspended', 'this blog has been removed',
+        'this website has been suspended', 'this site has been suspended',
+        'your account has been disabled', 'this profile has been suspended'
+    )
+    matched_suspension_notice = next((phrase for phrase in suspension_phrases if phrase in page_text[:50000]), '')
+    if matched_suspension_notice:
+        base.update({'source_page_type':'Publisher suspension / removal notice',
+                     'placement_status':'Publisher page displays a suspension/removal notice',
+                     'link_state':'Publisher account/page appears suspended',
+                     'backlink_approval':'UNKNOWN — publisher suspension notice detected',
+                     'verification_note':'The returned page contains this explicit notice: "'+matched_suspension_notice+'". Confirm manually because this is page text, not an account-status API.',
+                     'risk_level':'Review','risk_score':None,
+                     'risk_reason':'A suspension/removal notice was detected in the page text; publisher status should be confirmed manually.'})
+        return base
     matching, same_domain_links = [], []
     target_parsed = urlparse(target_value) if target_value else None
     target_path = ((target_parsed.path or '/').rstrip('/') or '/') if target_parsed else '/'
@@ -1435,7 +1487,7 @@ def _verify_backlink_source(item, fallback_target_domain=''):
         rels = set(chosen['rel'].split())
         rel = 'nofollow' if 'nofollow' in rels else ('sponsored' if 'sponsored' in rels else ('ugc' if 'ugc' in rels else 'dofollow (observed)'))
         base.update({'placement_status':'Backlink found live','link_state':'Live / present',
-                     'backlink_approval':'YES — target link found live','live_target_url':chosen['url'],
+                     'backlink_approval':'YES — target link is present','live_target_url':chosen['url'],
                      'detected_anchor':chosen['anchor'],'detected_link_rel':rel,
                      'verification_note':str(len(matching))+' link(s) to the expected target found in returned HTML'})
     elif exact_target and same_domain_links:
@@ -1550,6 +1602,7 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'Page referrer', 'Full referrer', 'Referrer URL', 'Referral URL', 'Referring page URL',
         'Referring page', 'Referring URL', 'Backlink URL', 'Backlink source', 'Source link',
         'From URL', 'From page', 'Referring page address', 'Linking URL',
+        'Submitted Link', 'Submitted URL', 'Submitted page URL', 'Listing URL', 'Submission URL',
         'URL', 'Page URL', 'Referring domain', 'Source domain', 'Domain'
     ])
     if not source_col:
@@ -1571,6 +1624,32 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'Linked URL', 'Target URL if different', 'To URL', 'To page', 'URL to',
         'Destination page', 'Link destination', 'Link target', 'URL target', 'Target site URL'
     ])
+    # A submission log may omit a Target URL column. Infer a suggested target
+    # only when repeated external URLs occur in other cells in the workbook.
+    inferred_target_domain = ''
+    if not target_col and not target_domain:
+        source_hosts = {host_of(clean_http_url(str(row.get(source_col, '') or '')))
+                        for row in source_rows if clean_http_url(str(row.get(source_col, '') or ''))}
+        candidate_targets = Counter()
+        target_url_pattern = re.compile(r"""https?://[^\s<>"']+|www\.[^\s<>"']+""", re.I)
+        for row in source_rows:
+            for header in headers:
+                if header == source_col:
+                    continue
+                raw_cell = str(row.get(header, '') or '')
+                for match in target_url_pattern.findall(raw_cell):
+                    candidate = clean_http_url(match.rstrip('.,;:)]}'))
+                    candidate_host = host_of(candidate)
+                    if candidate_host and candidate_host not in source_hosts:
+                        candidate_targets[candidate_host] += 1
+        if candidate_targets:
+            candidate_host, candidate_count = candidate_targets.most_common(1)[0]
+            if candidate_count >= 2:
+                inferred_target_domain = candidate_host
+                target_domain = candidate_host
+    target_site_source = ('Entered by user' if site.strip() else
+                          ('Suggested from repeated target URLs in other workbook cells' if inferred_target_domain else 'Not provided'))
+
     anchor_col = header_lookup(headers, ['Anchor text', 'Anchor', 'Linking text', 'Link text'])
     spam_col = header_lookup(headers, [
         'Spam score', 'SpamScore', 'Spam risk score', 'Spam score 0-100',
@@ -1590,8 +1669,13 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
     da_col = header_lookup(headers, ['Domain authority', 'DA', 'Moz DA'])
     dr_col = header_lookup(headers, ['Domain rating', 'DR', 'Ahrefs DR'])
 
+    submission_date_col = header_lookup(headers, ['Submission date', 'Submitted date', 'Date submitted', 'Date'])
+    last_submission_date = ''
     normalized = []
     for source_row in source_rows:
+        date_value = str(source_row.get(submission_date_col, '') or '').strip() if submission_date_col else ''
+        if date_value and date_value.lower() not in {'date', 'none', 'nan'}:
+            last_submission_date = date_value[:80]
         source_url = clean_http_url(str(source_row.get(source_col, '') or ''))
         if not source_url:
             continue
@@ -1613,6 +1697,8 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         normalized.append({
             'source_url': source_url,
             'source_domain': source_domain,
+            'source_page_type': _backlink_source_page_type(source_url),
+            'submitted_date': last_submission_date,
             'target_url': target_url,
             'anchor_text': anchor,
             'spam_score': spam_score,
@@ -1714,9 +1800,13 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'ok': True,
         'file_name': filename,
         'target_site': target_domain,
+        'target_site_source': target_site_source,
+        'suggested_target_site': ('https://' + inferred_target_domain + '/') if inferred_target_domain else '',
         'parser': parser_name,
         'source_rows': len(source_rows),
         'analyzed_backlinks': len(analyzed),
+        'unique_source_urls': len({item['source_url'] for item in analyzed}),
+        'duplicate_source_rows': max(0, len(analyzed) - len({item['source_url'] for item in analyzed})),
         'high_risk_count': high_risk_count,
         'review_count': review_count,
         'low_risk_count': low_risk_count,
@@ -1732,6 +1822,7 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'spam_score_column': spam_col or '',
         'detected_columns': {
             'source_url': source_col or '',
+            'submission_date': submission_date_col or '',
             'target_url': target_col or '',
             'anchor_text': anchor_col or '',
             'spam_score': spam_col or '',
@@ -1742,8 +1833,8 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
             'domain_rating': dr_col or ''
         },
         'skipped_rows': max(0, len(source_rows) - len(normalized)),
-        'risk_method': 'Uploaded spam/toxicity scores when present; otherwise, after live verification, a limited check of source-page content, outgoing-link count, anchor text and noindex signals. This is not a proprietary third-party spam score or proof of a Google penalty.',
-        'limits': 'Page views require a views/visits column or an analytics export. Publisher approval requires an explicit approval field; a live backlink is reported separately. Some sites block automated checks or render links with JavaScript, so an unchecked link is not automatically spam.',
+        'risk_method': 'Uploaded spam/toxicity scores when present; otherwise, after live verification, a limited check of source-page content, outgoing-link count, anchor text and noindex signals. This is an estimated screening score, not a proprietary third-party toxicity rating.',
+        'limits': 'A live link does not prove publisher approval. A submitted URL may be a listing, article, form, search page or confirmation page; page type is shown separately. HTTP 403/451 or a timeout does not prove suspension. JavaScript-rendered links may not be visible to this HTML check. Page views are not available unless the file includes them or an analytics export is supplied.',
         'rows_returned': min(len(analyzed), 1000),
         'rows': analyzed[:1000]
     }
