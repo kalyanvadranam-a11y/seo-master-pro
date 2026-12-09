@@ -416,7 +416,7 @@ function updateBacklinkFinderMode(){
  const help=document.getElementById('backlink-finder-help');
  const button=document.getElementById('direct-backlink-search');
  if(mode==='existing'){
-  help.textContent='Find real referring domains already linking to your website. Use Generate more backlinks below the results to load additional batches. This free source does not provide individual page URLs or anchor text.';
+  help.textContent='Find real referring domains already linking to your website. Use the Load 100 more referring domains button above the results table to fetch additional batches. This free source does not provide individual page URLs or anchor text.';
   button.textContent='Find existing backlinks';
  }else if(mode==='gap'){
   help.textContent='Find domains that link to the competitor websites you enter, but were not found linking to your website. These are link-building prospects, not existing backlinks to you.';
@@ -473,6 +473,9 @@ function renderExistingBacklinkResults(data,append=false){
   document.getElementById('direct-backlink-results').innerHTML='<div class="empty">The public link graph did not return referring domains for this website. This does not prove that the site has no backlinks; the public crawl may not contain them.</div>';
   return;
  }
+ const moreButton=directBacklinkHasMore?
+  '<div class="formrow" style="margin:12px 0"><button class="btn secondary" id="direct-backlink-more" onclick="loadMoreDirectBacklinks()">Load 100 more referring domains</button></div>':
+  '<div class="hint" style="margin:12px 0">'+(data.export_capped?'The free provider export has reached its 50,000-domain limit.':'No additional referring domains are available in this provider export for this website.')+'</div>';
  const table='<div class="backlink-meta">Loaded '+directBacklinkResults.length.toLocaleString()+' of '+total.toLocaleString()+' referring domains · '+esc(data.provider)+'</div>'+
   '<div class="backlink-help">'+esc(data.notice)+'</div>'+
   '<div class="tablewrap"><table><thead><tr><th>#</th><th>Referring domain</th><th>OpenPageScore</th><th>PageRank</th><th>Crawl priority</th><th>Last seen</th></tr></thead><tbody>'+
@@ -483,10 +486,7 @@ function renderExistingBacklinkResults(data,append=false){
     '<td>'+esc(item.openpage_score??'—')+'</td><td>'+esc(item.pagerank_score??'—')+'</td>'+
     '<td>'+esc(item.crawl_priority??'—')+'</td><td>'+esc(item.last_seen??'—')+'</td></tr>';
   }).join('')+'</tbody></table></div>';
- const moreButton=directBacklinkHasMore?
-  '<div class="formrow" style="margin-top:12px"><button class="btn secondary" id="direct-backlink-more" onclick="loadMoreDirectBacklinks()">Generate more backlinks</button></div>':
-  '<div class="hint">'+(data.export_capped?'The free provider export has reached its 50,000-domain limit.':'All referring domains available in this export have been loaded.')+'</div>';
- document.getElementById('direct-backlink-results').innerHTML=table+moreButton;
+ document.getElementById('direct-backlink-results').innerHTML=moreButton+table;
 }
 async function loadMoreDirectBacklinks(){
  if(directBacklinkMode!=='existing'||!directBacklinkHasMore||!directBacklinkUrl)return;
