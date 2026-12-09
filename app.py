@@ -966,6 +966,19 @@ _KEYWORD_STOP_WORDS = {
     'it', 'of', 'on', 'or', 'the', 'to', 'with'
 }
 
+_KEYWORD_SEED_TYPO_FIXES = {
+    'inetriors': 'interiors'
+}
+
+def _keyword_correct_seed_phrase(value):
+    """Correct known frequent transposition typos before querying autocomplete."""
+    return re.sub(
+        r'[a-z0-9]+',
+        lambda match: _KEYWORD_SEED_TYPO_FIXES.get(match.group(0).lower(), match.group(0)),
+        str(value or ''),
+        flags=re.I
+    )
+
 def _keyword_core_tokens(value):
     return [token for token in re.findall(r'[a-z0-9]+', str(value or '').lower())
             if token not in _KEYWORD_STOP_WORDS]
@@ -1026,6 +1039,9 @@ def _keyword_token_matches(seed_token, candidate_tokens):
 @app.get('/api/keywords')
 def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int=0):
     q=re.sub(r'\s+', ' ', str(q or '')).strip()
+    original_q=q
+    q=_keyword_correct_seed_phrase(q)
+    initial_correction=q if q.casefold()!=original_q.casefold() else None
     if len(q)<2:
         raise HTTPException(400,'Enter at least 2 characters.')
     limit=max(1,min(limit,150))
@@ -1099,7 +1115,7 @@ def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int
         q
     )
     if corrected_query.casefold()==q.casefold():
-        corrected_query=None
+        corrected_query=initial_correction
 
     rows=[]
     for candidate in collected:
