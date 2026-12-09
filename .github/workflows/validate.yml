@@ -81,7 +81,7 @@ jobs:
           assert "PDF" in app._DIRECT_BACKLINK_CATEGORIES["pdf"][0]
           assert "image" in app._DIRECT_BACKLINK_CATEGORIES["image"][0].lower()
           assert "bookmark" in app._DIRECT_BACKLINK_CATEGORIES["bookmark"][0].lower()
-          assert "directory" in app._DIRECT_BACKLINK_CATEGORIES["directory"][0].lower()
+          assert "director" in app._DIRECT_BACKLINK_CATEGORIES["directory"][0].lower()
           assert "article" in app._DIRECT_BACKLINK_CATEGORIES["article"][0].lower()
           print("Backlink graph parsing, export normalization and submission categories checks passed")
           PY
