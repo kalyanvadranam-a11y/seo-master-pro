@@ -131,7 +131,7 @@
 <div class="notice"><b>Important:</b> Search results are potential publishers, not guaranteed backlink placements. This tool finds links to review; it does not automatically post links on third-party websites. Avoid bulk link submissions and low-quality directory or profile spam.</div>
 </section>
 </div><div class="footer">SEO Master Pro · Free-first SEO research workspace · Data sources are labelled transparently</div></main></div><script>
-let keywordData=[],keywordBatch=0,keywordQuery='',auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',saved:'Saved Research',trends:'Trends & Insights',traffic:'Traffic Tester',backlinkaudit:'Backlink Audit',linkbuilding:'Backlink Finder'})[page];if(page==='saved')loadSaved();}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
+let keywordData=[],keywordBatch=0,keywordQuery='',keywordEffectiveQuery='',auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',saved:'Saved Research',trends:'Trends & Insights',traffic:'Traffic Tester',backlinkaudit:'Backlink Audit',linkbuilding:'Backlink Finder'})[page];if(page==='saved')loadSaved();}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
 function keywordMetric(value,label){
  if(value===null||value===undefined||value==='')return label||'Provider not connected';
  return typeof value==='number'?Number(value).toLocaleString():String(value);
@@ -139,7 +139,7 @@ function keywordMetric(value,label){
 function renderKeywordRows(){
  const rows=document.getElementById('kwrows');
  rows.innerHTML=keywordData.map(x=>'<tr><td><b>'+esc(x.keyword)+'</b></td><td>'+esc(x.words)+'</td><td><span class="pill">'+esc(x.intent)+'</span></td><td class="muted">'+esc(keywordMetric(x.volume,x.volume_label))+'</td><td class="muted">'+esc(keywordMetric(x.difficulty,x.difficulty_label))+'</td></tr>').join('')||
-  '<tr><td colspan="5" class="empty">No relevant suggestions returned for this batch. Click Generate more to try the next batch.</td></tr>';
+  '<tr><td colspan="5" class="empty">No matching suggestions yet. Try Generate more or check the spelling of your search phrase.</td></tr>';
  document.getElementById('kwcount').textContent=keywordData.length+' unique results';
  document.getElementById('m-key').textContent=keywordData.length;
 }
@@ -149,27 +149,48 @@ async function requestKeywordBatch(batch,append){
  const status=document.getElementById('kwstatus');
  const more=document.getElementById('kwmore');
  const searchButton=document.querySelector('#keywords .formrow .btn');
- if(batch===0){keywordData=[];keywordQuery=q;keywordBatch=0;}
- status.textContent=append?'Finding another set of relevant suggestions…':'Finding relevant suggestions…';
+ if(batch===0){
+  keywordData=[];
+  keywordQuery=q;
+  keywordEffectiveQuery=q;
+  keywordBatch=0;
+ }
+ const requestQuery=append&&keywordEffectiveQuery?keywordEffectiveQuery:q;
+ status.textContent=append?'Finding another set of keyword suggestions…':'Searching for keyword suggestions…';
  if(!append)document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Searching Google suggestions…</td></tr>';
  if(more)more.disabled=true;
  if(searchButton)searchButton.disabled=true;
  try{
-  const u='/api/keywords?q='+encodeURIComponent(q)+'&country='+document.getElementById('country').value+
+  const u='/api/keywords?q='+encodeURIComponent(requestQuery)+'&country='+document.getElementById('country').value+
    '&language='+document.getElementById('language').value+'&limit=100&batch='+batch;
   const r=await fetch(u,{cache:'no-store'});
   const d=await r.json();
   if(!r.ok)throw Error(d.detail||'Keyword search failed.');
   const existing=new Set(keywordData.map(x=>String(x.keyword||'').toLocaleLowerCase()));
+  const returned=Array.isArray(d.keywords)?d.keywords:[];
   let added=0;
-  (d.keywords||[]).forEach(item=>{
+  returned.forEach(item=>{
    const key=String(item.keyword||'').toLocaleLowerCase();
    if(key&&!existing.has(key)){existing.add(key);keywordData.push(item);added++;}
   });
-  keywordBatch=batch;keywordQuery=q;
+  keywordBatch=batch;
+  keywordQuery=q;
+  keywordEffectiveQuery=d.corrected_query||d.query||requestQuery;
   renderKeywordRows();
-  document.getElementById('kwbatchlabel').textContent='Source: Google autocomplete · Batch '+(batch+1)+' · '+added+' new ideas in this batch';
-  status.textContent=append?(added?'Added '+added+' new relevant keywords. '+d.notice:'No new unique phrases in this batch. Click Generate more to try another batch.') : d.notice;
+  const corrected=keywordEffectiveQuery&&keywordEffectiveQuery.toLocaleLowerCase()!==q.toLocaleLowerCase()
+   ?' Spelling adjusted to "'+keywordEffectiveQuery+'".':'';
+  document.getElementById('kwbatchlabel').textContent='Source: Google autocomplete · Batch '+(batch+1)+' · '+added+' new ideas';
+  if(append){
+   status.textContent=added
+    ?'Added '+added+' new keyword suggestions.'+corrected
+    :(returned.length
+      ?'No new phrases in this batch; these suggestions are already listed. Generate more to try another batch.'+corrected
+      :'No matching suggestions were returned for this batch. Try Generate more or check the spelling.'+corrected);
+  }else{
+   status.textContent=added
+    ?'Found '+added+' keyword suggestions.'+corrected
+    :'No keyword suggestions were returned for "'+q+'". Check the spelling or try a shorter phrase.';
+  }
   if(more)more.disabled=false;
  }catch(e){
   status.textContent=e.message||'Keyword search could not be completed.';
