@@ -77,12 +77,16 @@ jobs:
 
           echo ""
           echo "---- Actual backlink referring-domain lookup ----"
-          BACKLINK_CODE=$(curl -L -sS --max-time 60 -G -o /tmp/backlink-finder.json -w "%{http_code}" \
-            --data-urlencode "url=https://example.com" --data-urlencode "mode=existing" --data-urlencode "limit=25" \
+          BACKLINK_CODE=$(curl -L -sS --max-time 150 -G -o /tmp/backlink-finder.json -w "%{http_code}" \
+            --data-urlencode "url=https://example.com" --data-urlencode "mode=existing" --data-urlencode "limit=100" --data-urlencode "offset=0" \
             "$BASE/api/backlink-finder" 2>/tmp/backlink-finder.err)
-          BACKLINK_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-finder.json")); rows=d.get("referring_domains"); ok=d.get("ok") is True and d.get("mode")=="existing" and d.get("target_domain")=="example.com" and d.get("provider")=="OpenPageScore / Common Crawl" and isinstance(rows,list) and isinstance(d.get("total_referring_domains"),int) and d.get("page_level_urls_available") is False and all(isinstance(x,dict) and isinstance(x.get("domain"),str) and x.get("domain") for x in rows); print(1 if ok else 0)' 2>/dev/null || echo 0)
-          echo "Backlink Finder existing mode: HTTP $BACKLINK_CODE; response schema: $BACKLINK_OK"
-          echo "Backlink Finder response: $(head -c 1400 /tmp/backlink-finder.json 2>/dev/null)"
+          BACKLINK_NEXT_CODE=$(curl -L -sS --max-time 60 -G -o /tmp/backlink-finder-next.json -w "%{http_code}" \
+            --data-urlencode "url=https://example.com" --data-urlencode "mode=existing" --data-urlencode "limit=100" --data-urlencode "offset=100" \
+            "$BASE/api/backlink-finder" 2>/tmp/backlink-finder-next.err)
+          BACKLINK_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-finder.json")); n=json.load(open("/tmp/backlink-finder-next.json")); rows=d.get("referring_domains"); nxt=n.get("referring_domains"); domains={x.get("domain") for x in rows or []}; next_domains={x.get("domain") for x in nxt or []}; ok=d.get("ok") is True and n.get("ok") is True and d.get("mode")=="existing" and d.get("target_domain")=="example.com" and d.get("provider")=="OpenPageScore / Common Crawl" and isinstance(rows,list) and len(rows)>0 and isinstance(nxt,list) and len(nxt)>0 and isinstance(d.get("total_referring_domains"),int) and d.get("page_level_urls_available") is False and d.get("has_more") is True and n.get("offset")==100 and not (domains & next_domains) and all(isinstance(x,dict) and isinstance(x.get("domain"),str) and x.get("domain") for x in rows+nxt); print(1 if ok else 0)' 2>/dev/null || echo 0)
+          echo "Backlink Finder first batch: HTTP $BACKLINK_CODE; second batch: HTTP $BACKLINK_NEXT_CODE; append/pagination validation: $BACKLINK_OK"
+          echo "Backlink Finder first response: $(head -c 1400 /tmp/backlink-finder.json 2>/dev/null)"
+          echo "Backlink Finder next response: $(head -c 600 /tmp/backlink-finder-next.json 2>/dev/null)"
 
           echo ""
           echo "---- Backlink audit upload check ----"
@@ -182,8 +186,8 @@ jobs:
             echo "ERROR: Website SEO audit returned an invalid normalized score response."
             exit 1
           fi
-          if [ "$BACKLINK_CODE" != "200" ] || [ "$BACKLINK_OK" -ne 1 ]; then
-            echo "ERROR: Backlink Finder did not return a valid actual referring-domain response."
+          if [ "$BACKLINK_CODE" != "200" ] || [ "$BACKLINK_NEXT_CODE" != "200" ] || [ "$BACKLINK_OK" -ne 1 ]; then
+            echo "ERROR: Backlink Finder did not return distinct, appendable referring-domain batches."
             exit 1
           fi
           if [ "$SEARCH_OK" -ne 1 ]; then
