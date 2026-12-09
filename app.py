@@ -28,6 +28,8 @@ class PageParser(HTMLParser):
         self.title_count = 0
         self.meta = {}
         self.meta_counts = {}
+        self.social_meta = {}
+        self.image_items = []
         self.headings = {1: [], 2: [], 3: []}
         self.current_heading = None
         self.current_heading_parts = []
@@ -59,9 +61,14 @@ class PageParser(HTMLParser):
 
         if tag == 'meta':
             name = str(a.get('name') or '').strip().lower()
-            if name in ('description', 'robots', 'googlebot', 'viewport'):
+            if name in ('description', 'robots', 'googlebot', 'viewport', 'keywords'):
                 self.meta[name] = str(a.get('content') or '').strip()
                 self.meta_counts[name] = self.meta_counts.get(name, 0) + 1
+            prop = str(a.get('property') or '').strip().lower()
+            if prop.startswith('og:') and a.get('content'):
+                self.social_meta[prop] = str(a.get('content') or '').strip()
+            if name.startswith('twitter:') and a.get('content'):
+                self.social_meta[name] = str(a.get('content') or '').strip()
 
         if tag == 'link':
             rels = set(str(a.get('rel') or '').lower().split())
@@ -75,11 +82,16 @@ class PageParser(HTMLParser):
 
         if tag == 'img':
             self.images += 1
+            self.image_items.append({
+                'src': str(a.get('src') or a.get('data-src') or a.get('data-lazy-src') or '').strip(),
+                'alt': str(a.get('alt') or '').strip(),
+                'alt_present': 'alt' in a,
+                'title': str(a.get('title') or '').strip()
+            })
             if 'alt' not in a:
                 self.images_missing_alt += 1
             elif not str(a.get('alt') or '').strip():
                 # Empty alt is valid for intentionally decorative images.
-                self.images_empty_alt += 1
 
         if tag == 'a' and a.get('href'):
             self.link_hrefs.append(str(a['href']).strip())
@@ -476,11 +488,13 @@ def _onpage_fetch_one(url):
 
 
 def _onpage_seo_draft(url, report):
-    """Create editable, page-specific copy drafts from visible page signals."""
+    """Create a page-specific SEO pack using only signals observed in the fetched page."""
     parsed = urlparse(url)
     host = (parsed.hostname or '').lower().removeprefix('www.')
     brand = re.sub(r'[-_.]+', ' ', host.split(':')[0].split('.')[0]).strip().title() or host
     h1_values = [str(item).strip() for item in report.get('h1') or [] if str(item).strip()]
+    h2_values = [str(item).strip() for item in report.get('h2') or [] if str(item).strip()]
+    h3_values = [str(item).strip() for item in report.get('h3') or [] if str(item).strip()]
     title_current = ' '.join(str(report.get('title') or '').split()).strip()
     topic = h1_values[0] if h1_values else title_current
     topic = re.split(r'\s+[|–—]\s+', topic)[0].strip()
@@ -493,13 +507,18 @@ def _onpage_seo_draft(url, report):
     if not topic:
         topic = brand
 
-    # Prefer a concise page-specific title, adding the site name only when useful.
+    content_excerpt = ' '.join(str(report.get('content_excerpt') or '').split())
+    sentences = [part.strip() for part in re.split(r'(?<=[.!?।])\s+', content_excerpt) if len(part.split()) >= 6]
+    evidence_sentence = next((part for part in sentences if not part.lower().startswith(('home ', 'menu ', 'search ', 'skip to '))), '')
+    if len(evidence_sentence) > 300:
+        evidence_sentence = evidence_sentence[:297].rsplit(' ', 1)[0].rstrip(' ,;:-') + '…'
+
     suffix = ' | ' + brand
     if title_current and 15 <= len(title_current) <= 60 and topic.casefold() in title_current.casefold():
         recommended_title = title_current
     else:
-        available = max(8, 60 - len(suffix))
         title_topic = topic
+        available = max(8, 60 - len(suffix))
         if len(title_topic) > available:
             title_topic = title_topic[:available].rsplit(' ', 1)[0].rstrip(' ,;:-')
         candidate = title_topic + suffix
@@ -508,38 +527,126 @@ def _onpage_seo_draft(url, report):
         recommended_title = topic[:60]
 
     meta_current = ' '.join(str(report.get('description') or '').split()).strip()
-    recommended_meta = (
-        f'Explore {topic}. Find key information, useful guidance and practical next steps on {brand}.'
-    )
+    if evidence_sentence:
+        meta_source = evidence_sentence
+        if topic.casefold() not in meta_source.casefold():
+            meta_source = topic + ': ' + meta_source
+        recommended_meta = meta_source
+    else:
+        recommended_meta = f'{topic} — key information, important details and useful next steps.'
     if len(recommended_meta) > 160:
         recommended_meta = recommended_meta[:157].rsplit(' ', 1)[0].rstrip(' ,;:-') + '…'
     if len(recommended_meta) < 70:
-        recommended_meta = (recommended_meta + ' Learn more about the topic and what to do next.')[:160]
+        extra = f' Learn more about {topic} and review the details on this page.'
+        recommended_meta = (recommended_meta + extra)[:160]
 
     recommended_h1 = h1_values[0] if len(h1_values) == 1 else topic
-    current_h2 = [str(item).strip() for item in report.get('h2') or [] if str(item).strip()]
-    h2_outline = current_h2[:8]
+    h2_outline = h2_values[:8]
     if not h2_outline:
         h2_outline = [
-            f'Key details about {topic}',
-            f'How {topic} works',
-            f'What to know before taking the next step',
+            f'Overview of {topic}',
+            f'Important details about {topic}',
+            f'How to proceed with {topic}',
             'Frequently asked questions'
         ]
     elif not any('frequently asked' in item.casefold() or item.casefold().startswith('faq') for item in h2_outline):
         h2_outline.append('Frequently asked questions')
+    h3_outline = h3_values[:10]
+    if not h3_outline and h2_outline:
+        h3_outline = [f'Key points to cover under {item}' for item in h2_outline[:4]]
+
+    stop_words = {
+        'the', 'and', 'for', 'with', 'from', 'this', 'that', 'there', 'their', 'your',
+        'you', 'are', 'was', 'were', 'has', 'have', 'had', 'not', 'but', 'can',
+        'will', 'would', 'could', 'should', 'about', 'into', 'onto', 'than', 'then',
+        'when', 'where', 'what', 'which', 'who', 'why', 'how', 'all', 'any', 'our',
+        'out', 'its', 'they', 'them', 'his', 'her', 'she', 'him', 'been', 'being',
+        'also', 'more', 'most', 'some', 'such', 'only', 'other', 'these', 'those',
+        'here', 'there', 'each', 'per', 'via', 'www', 'http', 'https', 'com',
+        'home', 'page', 'site', 'official', 'latest', 'read', 'click'
+    }
+    source_for_terms = ' '.join([topic, title_current, ' '.join(h1_values), ' '.join(h2_values), content_excerpt[:1800]])
+    words = re.findall(r'[^\W_]{3,}', source_for_terms.lower(), flags=re.UNICODE)
+    term_counts = Counter(word for word in words if word not in stop_words and not word.isdigit())
+    phrase_counts = Counter()
+    for heading in [topic] + h2_values + h3_values:
+        heading_words = [w for w in re.findall(r'[^\W_]{3,}', heading.lower(), flags=re.UNICODE) if w not in stop_words]
+        if 2 <= len(heading_words) <= 5:
+            phrase_counts[' '.join(heading_words)] += 4
+    for size in (2, 3):
+        for index in range(max(0, len(words) - size + 1)):
+            phrase = words[index:index + size]
+            if phrase[0] in stop_words or phrase[-1] in stop_words:
+                continue
+            if len(set(phrase)) == 1:
+                continue
+            phrase_counts[' '.join(phrase)] += 1
+    secondary_keywords = []
+    for phrase, _count in phrase_counts.most_common(30):
+        if phrase.casefold() != topic.casefold() and phrase not in secondary_keywords:
+            secondary_keywords.append(phrase)
+        if len(secondary_keywords) >= 8:
+            break
+    if not secondary_keywords:
+        secondary_keywords = [word for word, _count in term_counts.most_common(8) if word.casefold() != topic.casefold()]
+
+    intent_text = ' '.join([topic, title_current, ' '.join(h2_values), content_excerpt[:900]]).lower()
+    if re.search(r'\b(apply|register|signup|sign up|buy|book|download|login|log in|submit|order)\b', intent_text):
+        search_intent = 'Transactional / action-oriented (inferred)'
+    elif re.search(r'\b(price|cost|best|top|review|compare|vs|features)\b', intent_text):
+        search_intent = 'Commercial investigation (inferred)'
+    elif re.search(r'\b(what is|how to|guide|meaning|benefits|why|explained)\b', intent_text):
+        search_intent = 'Informational (inferred)'
+    else:
+        search_intent = 'Review against the page purpose and target query'
+
+    current_slug = next((part for part in reversed(parsed.path.split('/')) if part and part.lower() not in ('index', 'home')), '')
+    slug_source = re.sub(r'[^\w\s-]', '', topic.lower(), flags=re.UNICODE)
+    recommended_slug = re.sub(r'[-\s]+', '-', slug_source).strip('-')[:75] or current_slug
+    current_slug = current_slug or '(homepage)'
 
     intro = (
-        f'This page focuses on {topic}. Start with a direct explanation, then cover the important details '
-        f'visitors need and answer the questions raised by the sections below. Add only verified facts, '
-        f'clear examples and a relevant next step.'
+        f'{topic}. {evidence_sentence}'
+        if evidence_sentence and evidence_sentence.casefold() != topic.casefold()
+        else f'This page is about {topic}. Use the verified information already on the page to explain the topic, answer the visitor’s main question and provide a clear next step.'
     )
-    faq_questions = [
-        f'What should readers know about {topic}?',
-        f'Who is {topic} relevant to?',
-        f'What is the next step for someone interested in {topic}?'
-    ]
+    if len(intro) > 550:
+        intro = intro[:547].rsplit(' ', 1)[0].rstrip() + '…'
 
+    images = report.get('image_items') or []
+    image_alt_suggestions = []
+    for image in images:
+        if image.get('alt_present') and image.get('alt'):
+            continue
+        image_src = str(image.get('src') or '').strip()
+        image_title = str(image.get('title') or '').strip()
+        file_name = urlparse(image_src).path.rsplit('/', 1)[-1]
+        file_stem = re.sub(r'\.[a-z0-9]{2,6}$', '', file_name, flags=re.I)
+        file_words = re.sub(r'[-_]+', ' ', file_stem).strip()
+        suggestion = image_title or (file_words if len(file_words) >= 4 else '')
+        if suggestion:
+            suggestion = f'{suggestion} — {topic}'
+        else:
+            suggestion = ''
+        image_alt_suggestions.append({
+            'image_url': image_src,
+            'suggested_alt': suggestion,
+            'note': 'Confirm the visible image before using this alt text. Leave alt empty for decorative images.'
+        })
+        if len(image_alt_suggestions) >= 20:
+            break
+
+    meta_keywords_current = str(report.get('meta_keywords') or '').strip()
+    social_meta = report.get('social_meta') or {}
+    canonical = str(report.get('canonical') or '').strip()
+    schema = {
+        '@context': 'https://schema.org',
+        '@type': 'WebPage',
+        'name': topic,
+        'url': url,
+        'description': recommended_meta
+    }
+    schema_jsonld = json.dumps(schema, ensure_ascii=False, indent=2)
     issues = []
     if not title_current:
         issues.append('Add a unique SEO title for this page.')
@@ -553,7 +660,7 @@ def _onpage_seo_draft(url, report):
         issues.append('Add one clear, visible H1 that describes the main page topic.')
     elif len(h1_values) > 1:
         issues.append('Review the H1 hierarchy; keep the main page topic unmistakable.')
-    if not current_h2:
+    if not h2_values:
         issues.append('Add descriptive section headings to organize the page for readers.')
     if int(report.get('word_count') or 0) < 120:
         issues.append('Review whether the page answers the visitor intent fully; there is no required Google word count.')
@@ -563,27 +670,50 @@ def _onpage_seo_draft(url, report):
         issues.append('Add relevant contextual links to related pages where they genuinely help visitors.')
     if report.get('noindex'):
         issues.append('A noindex directive was detected. Confirm whether this page should appear in search before changing it.')
+    if not canonical:
+        issues.append('Review whether this page needs a canonical URL; it is useful for duplicate or similar URLs but not mandatory on every page.')
+
     return {
         'focus_keyword': topic,
+        'secondary_keywords': secondary_keywords,
+        'search_intent': search_intent,
+        'source_excerpt': evidence_sentence or content_excerpt[:500],
         'recommended': {
             'title': recommended_title,
             'meta_description': recommended_meta,
+            'slug': recommended_slug,
             'h1': recommended_h1,
             'intro_paragraph': intro,
             'h2_outline': h2_outline,
-            'faq_questions': faq_questions
+            'h3_outline': h3_outline,
+            'faq_questions': [
+                f'What should readers know about {topic}?',
+                f'Who is {topic} relevant to?',
+                f'What is the next step for someone interested in {topic}?'
+            ],
+            'image_alt_suggestions': image_alt_suggestions,
+            'internal_link_suggestions': [],
+            'og_title': recommended_title,
+            'og_description': recommended_meta,
+            'schema_jsonld': schema_jsonld
         },
         'issues': issues,
         'current': {
             'title': title_current,
             'meta_description': meta_current,
+            'meta_keywords': meta_keywords_current,
+            'og_title': social_meta.get('og:title') or '',
+            'og_description': social_meta.get('og:description') or '',
             'h1': h1_values,
-            'h2': current_h2,
+            'h2': h2_values,
+            'h3': h3_values,
+            'slug': current_slug,
+            'canonical': canonical,
+            'schema_types': report.get('schema_types') or [],
             'word_count': int(report.get('word_count') or 0),
             'noindex': bool(report.get('noindex'))
         }
     }
-
 
 _ONPAGE_WRITER_CALLS = []
 _ONPAGE_WRITER_PER_IP_PER_HOUR = 6
@@ -665,6 +795,9 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
                     'word_count': report.get('word_count') or 0,
                     'images_missing_alt': report.get('images_missing_alt') or 0,
                     'internal_links': report.get('internal_links') or 0,
+                    'internal_urls': report.get('internal_urls') or [],
+                    'canonical': report.get('canonical') or '',
+                    'schema_types': report.get('schema_types') or [],
                     'draft': draft
                 })
                 for linked in report.get('internal_urls') or []:
@@ -673,6 +806,33 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
                         seen.add(scoped)
                         queued.append(scoped)
                         sources[scoped] = 'Internal link'
+    # Suggest contextual links to other analyzed pages with overlapping page-topic terms.
+    def topic_terms(value):
+        return {
+            word for word in re.findall(r'[^W_]{3,}', str(value or '').lower(), flags=re.UNICODE)
+            if word not in {'the', 'and', 'for', 'with', 'from', 'this', 'that', 'your', 'our', 'about', 'how', 'what', 'why', 'page', 'home', 'latest'}
+        }
+    for page in pages:
+        page_terms = topic_terms(page.get('draft', {}).get('focus_keyword'))
+        related = []
+        for target in pages:
+            if target['url'] == page['url']:
+                continue
+            target_terms = topic_terms(target.get('draft', {}).get('focus_keyword'))
+            overlap = page_terms.intersection(target_terms)
+            if not overlap:
+                continue
+            existing = target['url'] in set(page.get('internal_urls') or [])
+            related.append({
+                'target_url': target['url'],
+                'anchor_text': target.get('draft', {}).get('focus_keyword') or target.get('title') or target['url'],
+                'relationship': 'Related topic: ' + ', '.join(sorted(overlap)[:4]),
+                'existing_link': existing,
+                'relevance_terms': len(overlap)
+            })
+        related.sort(key=lambda item: (not item['existing_link'], -item['relevance_terms'], item['target_url']))
+        page['draft']['recommended']['internal_link_suggestions'] = related[:5]
+
     # Mark repeated current titles/descriptions so duplicates are not overlooked.
     title_counts = Counter(item['title'].strip().casefold() for item in pages if item['title'].strip())
     description_counts = Counter(item['description'].strip().casefold() for item in pages if item['description'].strip())
@@ -700,7 +860,12 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
             'failed_pages': len(failed_pages),
             'pages_with_issues': sum(1 for item in pages if item['draft']['issues']),
             'pages_with_missing_title': sum(1 for item in pages if not item['title']),
-            'pages_with_missing_description': sum(1 for item in pages if not item['description'])
+            'pages_with_missing_description': sum(1 for item in pages if not item['description']),
+            'pages_missing_h1': sum(1 for item in pages if not item.get('h1')),
+            'pages_missing_alt': sum(1 for item in pages if int(item.get('images_missing_alt') or 0) > 0),
+            'duplicate_titles': sum(1 for count in title_counts.values() if count > 1),
+            'duplicate_descriptions': sum(1 for count in description_counts.values() if count > 1),
+            'average_seo_score': round(sum(float(item.get('score') or 0) for item in pages) / len(pages), 1) if pages else 0
         },
         'crawl': {
             'page_limit': max_pages,
@@ -795,7 +960,7 @@ def fetch(url, include_sitewide=True):
     for href in parser.link_hrefs:
         target = urlparse(urljoin(final, href))
         if target.scheme in ('http', 'https') and target.hostname:
-            if target.hostname.lower() == final_host:
+            if target.hostname.lower().removeprefix('www.') == final_host.lower().removeprefix('www.'):
                 internal_links += 1
                 normalized = target._replace(fragment='').geturl()
                 if normalized not in internal_seen and len(internal_urls) < 300:
@@ -942,9 +1107,12 @@ def fetch(url, include_sitewide=True):
         'checks': checks, 'observations': observations,
         'title': title, 'title_length': title_length, 'title_count': parser.title_count,
         'description': desc, 'description_length': desc_length,
+        'meta_keywords': parser.meta.get('keywords', ''),
+        'social_meta': parser.social_meta,
         'h1': h1, 'h2': h2[:50], 'h3': h3[:50],
-        'word_count': len(words), 'content_excerpt': visible_text[:1600], 'internal_urls': internal_urls,
-        'images': parser.images, 'images_missing_alt': parser.images_missing_alt,
+        'word_count': len(words), 'content_excerpt': visible_text[:2400], 'internal_urls': internal_urls,
+        'images': parser.images, 'image_items': parser.image_items[:100],
+        'images_missing_alt': parser.images_missing_alt,
         'images_empty_alt': parser.images_empty_alt,
         'links': len(parser.link_hrefs), 'internal_links': internal_links, 'external_links': external_links,
         'canonical': canonical, 'robots_meta': parser.meta.get('robots', ''),
