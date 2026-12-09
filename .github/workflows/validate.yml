@@ -66,7 +66,18 @@ jobs:
           nested = {"data": {"items": [{"domain": "nested-source.example"}]}}
           assert app._openpagescore_rows(nested) == nested["data"]["items"]
           assert app._openpagescore_rows({"error": "not_found"}) == []
-          print("Backlink graph response parsing checks passed")
+          exported = [
+              {"domain": "source-one.example", "openpage_score": 72.1, "pagerank_score": 70.0},
+              {"referring_domain": "source-two.example", "last_seen": "2026-10"},
+              {"domain": "SOURCE-ONE.EXAMPLE", "openpage_score": 72.1},
+          ]
+          normalized = app._normalize_openpagescore_link_rows(exported)
+          assert [row["domain"] for row in normalized] == ["source-one.example", "source-two.example"]
+          assert normalized[0]["openpage_score"] == 72.1
+          assert normalized[1]["last_seen"] == "2026-10"
+          wrapped_export = {"data": {"items": [{"domain": "source-three.example"}]}}
+          assert app._normalize_openpagescore_link_rows(wrapped_export)[0]["domain"] == "source-three.example"
+          print("Backlink graph parsing and export normalization checks passed")
           PY
       - name: Validate keyword typo matching
         run: |
