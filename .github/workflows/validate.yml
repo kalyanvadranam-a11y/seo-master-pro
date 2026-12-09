@@ -45,6 +45,7 @@ jobs:
           import app
           assert app._keyword_token_matches("inetriors", ["interiors"]), "adjacent transposition was not corrected"
           assert app._keyword_token_matches("interior", ["interiors"]), "singular/plural variation was not accepted"
+          assert app._keyword_correct_seed_phrase("best inetriors") == "best interiors", "known seed typo was not corrected"
           assert not app._keyword_token_matches("interior", ["plumbing"]), "unrelated phrase was incorrectly accepted"
           print("Keyword typo and relevance checks passed")
           PY
