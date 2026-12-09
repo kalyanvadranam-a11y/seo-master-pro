@@ -2418,7 +2418,9 @@ def scan_backlinks_with_bing(request: BingBacklinkScanRequest):
 # is required. This graph is domain-level and is not a complete commercial
 # backlink index; results describe referring domains, not source-page URLs.
 _OPENSCORE_CACHE = {}
+_OPENSCORE_EXPORT_CACHE = {}
 _OPENSCORE_CACHE_TTL = 21600  # 6 hours
+_OPENSCORE_EXPORT_LIMIT = 50000
 
 
 def _openpagescore_get(endpoint: str, params: dict):
@@ -2994,9 +2996,86 @@ def _openpagescore_rows(payload):
     return []
 
 
+def _normalize_openpagescore_link_rows(payload):
+    """Normalize an OpenPageScore link export into unique referring-domain rows."""
+    source_rows = payload if isinstance(payload, list) else _openpagescore_rows(payload)
+    rows, seen = [], set()
+    for item in source_rows:
+        if isinstance(item, str):
+            domain = item.strip().lower().rstrip('.')
+            item = {}
+        elif isinstance(item, dict):
+            domain = str(
+                item.get('domain') or item.get('referring_domain') or
+                item.get('linking_domain') or item.get('source_domain') or
+                item.get('host') or ''
+            ).strip().lower().rstrip('.')
+        else:
+            continue
+        if not domain or domain in seen:
+            continue
+        seen.add(domain)
+        rows.append({
+            'domain': domain,
+            'openpage_score': item.get('openpage_score') or item.get('openpagescore'),
+            'pagerank_score': item.get('pagerank_score'),
+            'crawl_priority': item.get('crawl_priority'),
+            'last_seen': item.get('last_seen') or item.get('release')
+        })
+    return rows
+
+
+def _openpagescore_export_links(domain: str):
+    """Load and cache up to 50,000 referring domains from OpenPageScore's export."""
+    now = datetime.now(timezone.utc).timestamp()
+    cached = _OPENSCORE_EXPORT_CACHE.get(domain)
+    if cached and now - cached['cached_at'] < _OPENSCORE_CACHE_TTL:
+        return cached['data']
+
+    url = 'https://openpagescore.com/export/links?' + urlencode({
+        'domain': domain,
+        'direction': 'in',
+        'format': 'json',
+        'limit': _OPENSCORE_EXPORT_LIMIT
+    })
+    req = Request(url, headers={
+        'User-Agent': 'SEO-Master-Pro/1.2 (backlink export; source attribution: OpenPageScore)',
+        'Accept': 'application/json'
+    })
+    try:
+        with urlopen(req, timeout=45) as response:
+            raw = response.read(25_000_000)
+        payload = json.loads(raw.decode('utf-8-sig'))
+    except HTTPError as exc:
+        if exc.code == 404:
+            raise HTTPException(404, 'This domain was not found in the latest OpenPageScore/Common Crawl link releases.')
+        if exc.code == 429:
+            raise HTTPException(429, 'The free backlink data source is rate-limited. Please wait and try again.')
+        raise HTTPException(502, f'OpenPageScore link export returned HTTP {exc.code}.')
+    except (URLError, TimeoutError, socket.timeout):
+        raise HTTPException(502, 'Could not reach the OpenPageScore link export. Please try again.')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(502, 'The OpenPageScore link export returned unreadable JSON.')
+    if not isinstance(payload, (dict, list)):
+        raise HTTPException(502, 'The OpenPageScore link export returned an unexpected response.')
+
+    rows = _normalize_openpagescore_link_rows(payload)
+    if not rows and payload:
+        raise HTTPException(502, 'The OpenPageScore export contained no recognizable referring-domain rows.')
+    data = {
+        'referring_domains': rows,
+        'data_release': payload.get('release') or payload.get('data_release') if isinstance(payload, dict) else None,
+        'provider_total': payload.get('total') if isinstance(payload, dict) else None,
+        'export_limit': _OPENSCORE_EXPORT_LIMIT
+    }
+    _OPENSCORE_EXPORT_CACHE[domain] = {'cached_at': now, 'data': data}
+    return data
+
+
+
 @app.get('/api/backlink-finder')
 def backlink_finder(url: str, request: FastAPIRequest, mode: str = 'existing',
-                    competitors: str = '', limit: int = 100):
+                    competitors: str = '', limit: int = 100, offset: int = 0):
     """Find actual referring domains or competitor link-gap domains from OpenPageScore."""
     if mode not in {'existing', 'gap'}:
         raise HTTPException(400, 'Choose existing backlinks or competitor link gap.')
@@ -3007,23 +3086,43 @@ def backlink_finder(url: str, request: FastAPIRequest, mode: str = 'existing',
         raise HTTPException(400, str(exc))
     _check_public_backlink_rate_limit(request)
     limit = max(1, min(int(limit or 100), 1000))
+    offset = max(0, min(int(offset or 0), _OPENSCORE_EXPORT_LIMIT))
 
     if mode == 'existing':
-        data = public_backlink_lookup(url=target_domain, limit=limit)
+        # Keep the established metadata/count lookup and load the larger export
+        # separately; the export cache prevents each "Generate more" click from
+        # repeating the provider download.
+        data = public_backlink_lookup(url=target_domain, limit=1000)
+        export_data = _openpagescore_export_links(target_domain)
+        all_rows = export_data['referring_domains']
+        page_rows = all_rows[offset:offset + limit]
+        total_count = data.get('referring_domains_total')
+        if total_count is None:
+            total_count = export_data.get('provider_total') or len(all_rows)
+        next_offset = offset + len(page_rows)
+        has_more = next_offset < len(all_rows)
         return {
             'ok': True,
             'mode': 'existing',
             'target_domain': target_domain,
             'provider': 'OpenPageScore / Common Crawl',
-            'data_release': data.get('data_release'),
-            'total_referring_domains': data.get('referring_domains_total', len(data.get('referring_domains') or [])),
-            'referring_domains': data.get('referring_domains') or [],
+            'data_release': data.get('data_release') or export_data.get('data_release'),
+            'total_referring_domains': total_count,
+            'total_exported_rows': len(all_rows),
+            'referring_domains': page_rows,
+            'offset': offset,
+            'limit': limit,
+            'next_offset': next_offset if has_more else None,
+            'has_more': has_more,
+            'export_limit': export_data.get('export_limit', _OPENSCORE_EXPORT_LIMIT),
+            'export_capped': bool(len(all_rows) >= _OPENSCORE_EXPORT_LIMIT and total_count and total_count > len(all_rows)),
             'scope': 'Domain-level inbound links seen across the last four quarterly releases (about 12 months).',
             'page_level_urls_available': False,
             'notice': (
                 'These are actual referring domains in the public Common Crawl link graph. '
                 'This free dataset gives domains, not the exact source-page URLs or anchor text, '
-                'and it is a sample of the web rather than a complete commercial backlink index.'
+                'and it is a sample of the web rather than a complete commercial backlink index. '
+                'Generate more loads the next batch of recorded referring domains; it does not create or publish new links.'
             ),
             'source_url': 'https://openpagescore.com/api'
         }
