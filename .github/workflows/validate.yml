@@ -37,3 +37,12 @@ jobs:
 
       - name: Validate JavaScript syntax
         run: node --check /tmp/seo-master-pro.js
+      - name: Validate keyword typo matching
+        run: |
+          python - <<'PY'
+          import app
+          assert app._keyword_token_matches("inetriors", ["interiors"]), "adjacent transposition was not corrected"
+          assert app._keyword_token_matches("interior", ["interiors"]), "singular/plural variation was not accepted"
+          assert not app._keyword_token_matches("interior", ["plumbing"]), "unrelated phrase was incorrectly accepted"
+          print("Keyword typo and relevance checks passed")
+          PY
