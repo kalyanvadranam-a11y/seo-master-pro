@@ -23,6 +23,8 @@ jobs:
 
       - name: Validate Python syntax
         run: python -m py_compile app.py
+      - name: Install app dependencies for helper tests
+        run: python -m pip install --disable-pip-version-check --quiet -r requirements.txt
 
       - name: Extract inline JavaScript
         run: |
