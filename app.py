@@ -961,32 +961,115 @@ def delete_link_opportunity(campaign_id: int, opportunity_id: int):
         raise HTTPException(404, 'Backlink opportunity not found.')
     return {'deleted': True}
 
+_KEYWORD_STOP_WORDS = {
+    'a', 'an', 'and', 'are', 'as', 'at', 'by', 'for', 'from', 'in', 'is',
+    'it', 'of', 'on', 'or', 'the', 'to', 'with'
+}
+
+def _keyword_core_tokens(value):
+    return [token for token in re.findall(r'[a-z0-9]+', str(value or '').lower())
+            if token not in _KEYWORD_STOP_WORDS]
+
+def _keyword_token_matches(seed_token, candidate_tokens):
+    if seed_token in candidate_tokens:
+        return True
+    # Allow common singular/plural variants without accepting unrelated terms.
+    variants = {seed_token}
+    if len(seed_token) > 4 and seed_token.endswith('ies'):
+        variants.add(seed_token[:-3] + 'y')
+    if len(seed_token) > 3 and seed_token.endswith('s'):
+        variants.add(seed_token[:-1])
+    if len(seed_token) > 5 and seed_token.endswith('es'):
+        variants.add(seed_token[:-2])
+    return any(token in variants for token in candidate_tokens)
+
 @app.get('/api/keywords')
-def keywords(q:str, country:str='in', language:str='en', limit:int=80):
-    q=q.strip()
-    if len(q)<2: raise HTTPException(400,'Enter at least 2 characters.')
+def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int=0):
+    q=re.sub(r'\\s+', ' ', str(q or '')).strip()
+    if len(q)<2:
+        raise HTTPException(400,'Enter at least 2 characters.')
     limit=max(1,min(limit,150))
-    country=re.sub('[^a-z]','',country.lower())[:2] or 'in'; language=re.sub('[^a-z-]','',language.lower())[:8] or 'en'
-    queries=[q, *[q+' '+x for x in 'abcdefgh'], *[x+' '+q for x in ['best','how to','free']]]
+    batch=max(0,min(int(batch or 0),25))
+    country=re.sub('[^a-z]','',country.lower())[:2] or 'in'
+    language=re.sub('[^a-z-]','',language.lower())[:8] or 'en'
+
+    seed_tokens=_keyword_core_tokens(q)
+    if not seed_tokens:
+        seed_tokens=re.findall(r'[a-z0-9]+',q.lower())
+    if len(seed_tokens)>8:
+        seed_tokens=seed_tokens[:8]
+
+    # Each batch uses a different set of autocomplete probes. The seed phrase
+    # remains in every probe, and results are filtered against its core terms.
+    if batch == 0:
+        suffixes=list('abcdefghijklmnopqrstuvwxyz')
+        queries=[q] + [q+' '+letter for letter in suffixes] + [
+            q+' in '+('india' if country=='in' else country),
+            q+' near me', q+' for beginners', q+' price', q+' course'
+        ]
+    else:
+        alphabet='abcdefghijklmnopqrstuvwxyz'
+        start=(batch-1)*26
+        suffixes=[alphabet[index//26]+alphabet[index%26]
+                  for index in range(start,start+26)]
+        queries=[q+' '+suffix for suffix in suffixes]
+
     def suggest(term):
         try:
             u=f'https://suggestqueries.google.com/complete/search?client=firefox&hl={quote(language)}&gl={quote(country)}&q={quote(term)}'
             req=Request(u,headers={'User-Agent':'Mozilla/5.0','Accept':'application/json'})
-            with urlopen(req,timeout=3) as r: data=json.loads(r.read().decode())
-            return [x.strip() for x in data[1] if x and x.strip()]
+            with urlopen(req,timeout=4) as response:
+                data=json.loads(response.read().decode('utf-8','replace'))
+            return [str(value).strip() for value in (data[1] if isinstance(data,list) and len(data)>1 else [])
+                    if value and str(value).strip()]
         except Exception:
             return []
-    found=set()
+
+    collected=[]
+    seen=set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         for suggestions in pool.map(suggest,queries):
-            found.update(suggestions)
-    found={x for x in found if x.lower()!=q.lower()}
+            for candidate in suggestions:
+                key=re.sub(r'\\s+',' ',candidate).strip()
+                folded=key.casefold()
+                if not key or folded==q.casefold() or folded in seen:
+                    continue
+                candidate_tokens=_keyword_core_tokens(key)
+                if not all(_keyword_token_matches(token,candidate_tokens) for token in seed_tokens):
+                    continue
+                if len(key)>120 or len(candidate_tokens)<len(seed_tokens):
+                    continue
+                seen.add(folded)
+                collected.append(key)
+                if len(collected)>=limit:
+                    break
+            if len(collected)>=limit:
+                break
+
     rows=[]
-    for k in sorted(found,key=lambda x:x.lower())[:limit]:
-        low=k.lower(); words=len(k.split())
-        intent='Informational' if any(t in low for t in ['how','what','why','guide','meaning','tips']) else ('Transactional' if any(t in low for t in ['buy','price','hire','service','order','near me']) else 'Commercial')
-        rows.append({'keyword':k,'words':words,'intent':intent,'source':'Google autocomplete','volume':None,'difficulty':None,'cpc':None})
-    return {'query':q,'country':country,'language':language,'count':len(rows),'keywords':rows,'notice':'Autocomplete ideas are suggested phrases, not monthly search-volume data. Volume, CPC and ranking difficulty require a licensed keyword-data provider.'}
+    for candidate in collected:
+        low=candidate.casefold()
+        words=len(candidate.split())
+        intent=('Informational' if any(term in low for term in
+                ('how to','what is','why ','guide','meaning','tips','examples'))
+                else ('Transactional' if any(term in low for term in
+                ('buy','price','hire','service','order','near me','course','jobs'))
+                else 'Commercial'))
+        rows.append({
+            'keyword':candidate,'words':words,'intent':intent,
+            'source':'Google autocomplete','volume':None,'difficulty':None,'cpc':None,
+            'volume_label':'Provider not connected','difficulty_label':'Provider not connected'
+        })
+
+    return {
+        'query':q,'country':country,'language':language,'batch':batch,
+        'probe_count':len(queries),'count':len(rows),'keywords':rows,
+        'notice':(
+            'Suggestions are filtered to keep the main words from your search phrase. '
+            'Generate more to fetch another suggestion batch. Monthly search volume and SEO difficulty '
+            'need a keyword metrics provider; Google autocomplete does not supply those figures, so this tool does not invent them.'
+        )
+    }
 
 @app.get('/api/audit')
 def audit(url:str):
