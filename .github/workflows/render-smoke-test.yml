@@ -105,6 +105,16 @@ jobs:
           echo "Backlink audit response: $(head -c 1200 /tmp/backlink-audit.json 2>/dev/null)"
 
           echo ""
+          echo "---- Side-by-side competitor SEO comparison ----"
+          COMPARE_CODE=$(curl -L -sS --max-time 150 -G -o /tmp/competitor-compare.json -w "%{http_code}" \
+            --data-urlencode "url=https://example.com" \
+            --data-urlencode "competitors=https://example.org" \
+            "$BASE/api/competitor-compare" 2>/tmp/competitor-compare.err)
+          COMPARE_OK=$(python -c 'import json; d=json.load(open("/tmp/competitor-compare.json")); s=d.get("summary") or {}; checks=d.get("check_comparison") or []; fields=d.get("field_comparison") or []; names={x.get("name") for x in checks}; field_names={x.get("name") for x in fields}; ok=d.get("ok") is True and d.get("own_page",{}).get("domain")=="example.com" and len(d.get("competitors") or [])==1 and s.get("competitors_analyzed")==1 and len(checks)>0 and len(fields)>0 and {"HTTP response","HTML title element"}.issubset(names) and {"Page title","H2 headings","Detected schema types"}.issubset(field_names) and isinstance(d.get("technical_gaps"),list) and isinstance(d.get("optional_comparisons"),list) and isinstance(d.get("content_gaps"),list); print(1 if ok else 0)' 2>/dev/null || echo 0)
+          echo "Competitor comparison: HTTP $COMPARE_CODE; response and comparison sections: $COMPARE_OK"
+          echo "Competitor comparison response: $(head -c 1400 /tmp/competitor-compare.json 2>/dev/null)"
+
+          echo ""
           echo "---- Backlink report header-detection and suspended-status check ----"
           cat > /tmp/backlink-audit-preamble.csv <<'CSV'
           Backlink report export
@@ -188,6 +198,10 @@ jobs:
           fi
           if [ "$BACKLINK_CODE" != "200" ] || [ "$BACKLINK_NEXT_CODE" != "200" ] || [ "$BACKLINK_OK" -ne 1 ]; then
             echo "ERROR: Backlink Finder did not return distinct, appendable referring-domain batches."
+            exit 1
+          fi
+          if [ "$COMPARE_CODE" != "200" ] || [ "$COMPARE_OK" -ne 1 ]; then
+            echo "ERROR: Competitor page comparison did not return all expected side-by-side gap sections."
             exit 1
           fi
           if [ "$SEARCH_OK" -ne 1 ]; then
