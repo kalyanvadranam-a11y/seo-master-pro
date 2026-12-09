@@ -1010,11 +1010,13 @@ def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int
             q+' near me', q+' for beginners', q+' price', q+' course'
         ]
     else:
-        alphabet='abcdefghijklmnopqrstuvwxyz'
-        start=(batch-1)*26
-        suffixes=[alphabet[index//26]+alphabet[index%26]
-                  for index in range(start,start+26)]
-        queries=[q+' '+suffix for suffix in suffixes]
+        # Each click explores a different useful search-intent expansion,
+        # rather than generating artificial letter-only phrases.
+        modifiers=['for','in','with','best','price','free','tools','jobs',
+                   'course','examples','services','benefits','training',
+                   'salary','reviews','online','near me','how to']
+        modifier=modifiers[(batch-1)%len(modifiers)]
+        queries=[q+' '+modifier+' '+letter for letter in 'abcdefghijklmnopqrstuvwxyz']
 
     def suggest(term):
         try:
