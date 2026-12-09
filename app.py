@@ -361,6 +361,16 @@ def _robots_sitemap_info(final_url):
     return robots, sitemap_results
 
 
+
+def _calculate_audit_score(checks):
+    """Normalize earned points over checks that genuinely apply to this page."""
+    applicable = [item for item in checks if item.get('applicable', True)]
+    available = sum(int(item.get('max_points') or 0) for item in applicable)
+    earned = sum(int(item.get('points') or 0) for item in applicable)
+    score = round((earned / available) * 100) if available else 0
+    return score, earned, available, len(applicable)
+
+
 def fetch(url):
     url = (url or '').strip()
     if not url:
@@ -438,47 +448,62 @@ def fetch(url):
     desc_length = len(desc)
 
     checks = []
-    def add_check(name, passed, weight, evidence, advice, category):
-        passed = bool(passed)
+    def add_check(name, passed, weight, evidence, advice, category, applicable=True):
+        passed = bool(passed) if applicable else None
         checks.append({
             'name': name,
-            'status': 'pass' if passed else 'warning',
+            'status': ('pass' if passed else 'warning') if applicable else 'not_applicable',
             'passed': passed,
-            'points': weight if passed else 0,
+            'applicable': bool(applicable),
+            'points': weight if applicable and passed else 0,
             'max_points': weight,
             'evidence': str(evidence),
-            'advice': advice if not passed else '',
+            'advice': advice if applicable and not passed else '',
             'category': category
         })
 
-    # Internal weights form a technical checklist only; these are not Google
-    # ranking factors, ranking probabilities, or indexation guarantees.
+    # The 100-point framework is an internal diagnostic, not a Google score.
+    # Optional checks are excluded from the denominator when they do not apply.
     add_check('HTTP response', 200 <= int(status) < 300, 15,
-        f'HTTP {status}', 'Make sure the page returns a successful 2xx response to visitors and crawlers.', 'Crawlability')
-    add_check('Indexing directive', not noindex, 20,
+        f'HTTP {status}', 'The page should return a successful 2xx response to visitors and crawlers.', 'Crawlability')
+    add_check('Indexing directive', not noindex, 15,
         ('No noindex directive found in returned HTML or X-Robots-Tag.' if not noindex else 'A noindex directive was found in robots meta or X-Robots-Tag.'),
-        'Remove noindex only if this page is intended to appear in search results. Also check robots.txt and Search Console.', 'Indexability')
-    add_check('HTML title element', bool(title), 15,
-        (f'Title element found ({title_length} characters): {title}' if title else 'No non-empty title element was found.'),
-        'Add a unique, concise title that accurately describes the page. Google may use other page signals when generating a title link.', 'Search appearance')
-    add_check('Primary H1 heading', len(h1) >= 1, 10,
-        (f'{len(h1)} H1 heading(s) found: ' + ' | '.join(h1[:3])) if h1 else 'No H1 heading text was found in returned HTML.',
-        'Add a clear, visible main heading that describes the page. Multiple H1 elements are reported separately; they are not automatically treated as an SEO error.', 'Content structure')
+        'Remove noindex only when this page is intended to appear in search results. Also review robots.txt and Search Console.', 'Indexability')
     add_check('HTTPS', urlparse(final).scheme.lower() == 'https', 10,
-        f'Final URL: {final}', 'Use HTTPS for the public version of the page and redirect HTTP to HTTPS where appropriate.', 'Security')
+        f'Final URL: {final}', 'Serve the public page over HTTPS and redirect HTTP URLs to HTTPS.', 'Security')
     add_check('Mobile viewport', viewport_mobile, 10,
         (f'Viewport meta: {viewport}' if viewport else 'No viewport meta tag was found.'),
-        'Add a viewport meta tag such as width=device-width, initial-scale=1 so the page can size correctly on mobile devices.', 'Mobile')
+        'Add a viewport meta tag such as width=device-width, initial-scale=1.', 'Mobile')
+    add_check('HTML title element', bool(title), 10,
+        (f'Title element found ({title_length} characters): {title}' if title else 'No non-empty title element was found.'),
+        'Add one descriptive title that clearly identifies this page.', 'Search appearance')
+    add_check('Title length guidance', 15 <= title_length <= 60, 5,
+        (f'{title_length} characters; the tool uses 15–60 characters as a practical review range.' if title else 'Not scored because no title was found.'),
+        'Review whether the title is specific and concise. The 15–60 character range is a heuristic, not a Google limit.',
+        'Search appearance', applicable=bool(title))
+    add_check('Meta description', bool(desc), 5,
+        (f'Meta description found ({desc_length} characters): {desc}' if desc else 'No meta description was found.'),
+        'Add a unique, accurate summary of the page. Search engines may choose a different snippet.', 'Search appearance')
+    add_check('Meta description length guidance', 70 <= desc_length <= 160, 5,
+        (f'{desc_length} characters; the tool uses 70–160 characters as a practical review range.' if desc else 'Not scored because no meta description was found.'),
+        'Review whether the description summarizes the page clearly. The 70–160 character range is a heuristic, not a Google limit.',
+        'Search appearance', applicable=bool(desc))
+    add_check('Primary H1 heading', len(h1) >= 1, 10,
+        (f'{len(h1)} H1 heading(s) found: ' + ' | '.join(h1[:3])) if h1 else 'No H1 heading text was found in returned HTML.',
+        'Add a clear main heading that describes the page. Multiple H1 elements are not automatically treated as an SEO error.', 'Content structure')
     add_check('HTML language', bool(lang), 5,
         (f'<html lang="{lang}">' if lang else 'The root html element has no lang attribute.'),
         'Set the correct language code on the root html element, for example lang="en" or lang="te".', 'Accessibility')
-    add_check('Image alt attributes', parser.images_missing_alt == 0, 10,
+    add_check('Image alt coverage', parser.images_missing_alt == 0, 5,
         f'{parser.images} image(s) found; {parser.images_missing_alt} without an alt attribute; {parser.images_empty_alt} with an empty alt attribute.',
-        'Add descriptive alt text to informative images. Keep alt="" for decorative images; an empty alt is not automatically an error.', 'Accessibility')
-    add_check('Meta description', bool(desc), 5,
-        (f'Meta description found ({desc_length} characters): {desc}' if desc else 'No meta description was found.'),
-        'Consider adding a unique, accurate summary. Google may use page text instead; a meta description does not guarantee the search-result snippet.', 'Search appearance')
-    score = sum(x['points'] for x in checks)
+        'Add descriptive alt text to informative images. Keep alt="" for decorative images; an empty alt is not automatically an error.',
+        'Accessibility', applicable=parser.images > 0)
+    add_check('Canonical URL', canonical_valid, 5,
+        (f'Canonical URL resolves to: {canonical}' if canonical else 'No canonical URL declared. This is optional for pages without duplicate or near-duplicate URLs.'),
+        'Check that the canonical declaration resolves to the intended public URL.',
+        'Indexability', applicable=bool(canonical))
+    score, score_earned, score_available, scored_check_count = _calculate_audit_score(checks)
+    not_applicable_check_count = len(checks) - scored_check_count
 
     observations = []
     if len(h1) > 1:
@@ -546,8 +571,11 @@ def fetch(url):
 
     return {
         'url': final, 'status': status, 'content_type': ctype,
-        'score': score, 'score_label': 'Technical checklist score',
-        'score_note': 'A weighted checklist of observable HTML and response signals. It is not a Google score, ranking factor, indexing guarantee, or ranking prediction.',
+        'score': score, 'score_label': 'On-page technical audit score',
+        'score_earned': score_earned, 'score_available': score_available,
+        'score_scored_checks': scored_check_count,
+        'score_not_applicable_checks': not_applicable_check_count,
+        'score_note': 'A 0–100 internal diagnostic normalized over applicable checks. No-image and optional canonical checks are not treated as automatic passes or failures. Title and description length ranges are heuristics, not Google limits. This is not a Google score or ranking prediction.',
         'checks': checks, 'observations': observations,
         'title': title, 'title_length': title_length, 'title_count': parser.title_count,
         'description': desc, 'description_length': desc_length,
