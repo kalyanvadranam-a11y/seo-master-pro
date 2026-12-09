@@ -34,8 +34,8 @@
  <div class="pagehead"><div><div class="eyebrow">SITEWIDE SEO CONTENT WORKSPACE</div><div class="h1">On-Page SEO Writer</div><div class="sub">Paste your website once. Discover public pages from XML sitemaps and internal links, analyze each page, and prepare SEO copy drafts for every page found.</div></div></div>
  <div class="card">
   <div class="paneltitle">1. Website URL</div>
-  <div class="formrow"><input id="onpage-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"><select id="onpage-max-pages" class="field" aria-label="Maximum pages to analyze"><option value="20">20 pages</option><option value="50">50 pages</option><option value="100" selected>100 pages</option></select></div>
-  <div class="hint">The crawler checks robots.txt and XML sitemap indexes, then follows same-site links. It analyzes up to the selected page limit per run; URLs beyond that limit are listed as remaining crawl coverage, not silently marked complete.</div>
+  <div class="formrow"><input id="onpage-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"><select id="onpage-country" class="field" aria-label="Keyword target country"><option value="in" selected>India</option><option value="us">United States</option><option value="gb">United Kingdom</option><option value="ca">Canada</option><option value="au">Australia</option><option value="de">Germany</option><option value="sg">Singapore</option><option value="ae">UAE</option></select><select id="onpage-language" class="field" aria-label="Keyword language"><option value="en" selected>English</option><option value="hi">Hindi</option><option value="te">Telugu</option></select><select id="onpage-max-pages" class="field" aria-label="Maximum pages to analyze"><option value="20">20 pages</option><option value="50">50 pages</option><option value="100" selected>100 pages</option></select></div>
+  <div class="hint">The crawler checks robots.txt and XML sitemap indexes, then follows same-site links. Keyword ideas are fetched for the selected country and language and matched to each page’s content. It analyzes up to the selected page limit per run.</div>
   <div class="formrow"><button id="onpage-run" class="btn" onclick="runOnPageSeoWriter()">Analyze website and write SEO drafts</button><button class="btn secondary" onclick="clearOnPageSeoWriter()">Clear</button></div>
   <div class="status" id="onpage-status" aria-live="polite"></div>
  </div>
@@ -57,6 +57,10 @@
    <div class="card"><div class="metric" id="onpage-m-no-alt">0</div><div class="metriclabel">Pages with image ALT gaps</div></div>
    <div class="card"><div class="metric" id="onpage-m-duplicate-titles">0</div><div class="metriclabel">Duplicate title groups</div></div>
    <div class="card"><div class="metric" id="onpage-m-duplicate-meta">0</div><div class="metriclabel">Duplicate meta groups</div></div>
+  </div>
+  <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+   <div class="card"><div class="metric" id="onpage-m-keyword-ideas">0</div><div class="metriclabel">Keyword ideas found across analyzed pages</div></div>
+   <div class="card"><div class="metric" id="onpage-m-keyword-market">India · EN</div><div class="metriclabel">Keyword target market</div></div>
   </div>
   <div class="card">
    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -915,6 +919,10 @@ function renderOnPageSeoResults(data){
  document.getElementById('onpage-m-no-alt').textContent=Number(summary.pages_missing_alt||0).toLocaleString();
  document.getElementById('onpage-m-duplicate-titles').textContent=Number(summary.duplicate_titles||0).toLocaleString();
  document.getElementById('onpage-m-duplicate-meta').textContent=Number(summary.duplicate_descriptions||0).toLocaleString();
+ document.getElementById('onpage-m-keyword-ideas').textContent=Number(summary.google_keyword_suggestions||0).toLocaleString();
+ const market=data.keyword_target||{};
+ const countryLabels={in:'India',us:'United States',gb:'United Kingdom',ca:'Canada',au:'Australia',de:'Germany',sg:'Singapore',ae:'UAE'};
+ document.getElementById('onpage-m-keyword-market').textContent=(countryLabels[market.country]||String(market.country||'India').toUpperCase())+' · '+String(market.language||'en').toUpperCase();
  document.getElementById('onpage-caption').textContent=(data.root_host||data.site||'Website')+' · '+pages.length+' page drafts generated · Click a page to review its copy.';
  const checked=(crawl.sitemaps_checked||[]).length;
  document.getElementById('onpage-coverage').textContent=
@@ -928,7 +936,15 @@ function renderOnPageSeoResults(data){
   const issueHtml=issues.length?'<ul>'+issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<span class="pass">No obvious issues found by this HTML check. Review content quality manually.</span>';
   const imageAlt=(Array.isArray(r.image_alt_suggestions)?r.image_alt_suggestions:[]).map((x,i)=>(i+1)+'. '+(x.image_url||'Image URL not found')+'\nSuggested ALT: '+(x.suggested_alt||'Inspect the image and write accurate alt text')+'\n'+(x.note||'')).join('\n\n');
   const internalLinks=(Array.isArray(r.internal_link_suggestions)?r.internal_link_suggestions:[]).map((x,i)=>(i+1)+'. '+x.target_url+'\nAnchor: '+x.anchor_text+'\n'+x.relationship+' · '+(x.existing_link?'Already linked':'Suggested link to add')).join('\n\n');
-  const body=field('Primary focus keyword',d.focus_keyword)+
+  const keywordRows=(Array.isArray((d.keyword_research||{}).suggestions)?d.keyword_research.suggestions:[]);
+  const keywordTable=keywordRows.length?
+   '<div class="tablewrap"><table style="min-width:600px"><thead><tr><th>Keyword idea</th><th>Group</th><th>Intent</th><th>Relevance</th><th>Source</th></tr></thead><tbody>'+
+   keywordRows.map(x=>'<tr><td><b>'+esc(x.keyword)+'</b></td><td>'+esc(x.group)+'</td><td>'+esc(x.intent)+'</td><td><span class="pill">'+esc(x.relevance_label||'Related')+'</span></td><td>'+esc(x.source)+'</td></tr>').join('')+
+   '</tbody></table></div>':
+   '<div class="empty">No external autocomplete suggestions were returned for this page. Existing page headings and the primary topic are still available for review.</div>';
+  const keywordSection='<div style="margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px"><div class="paneltitle">Keyword opportunities for this page <span class="pill">'+keywordRows.length+' ideas</span></div><div class="hint">'+esc((d.keyword_research||{}).notice||'Suggestions are matched against this page.')+'</div>'+keywordTable+'</div>';
+  const body=keywordSection+
+   field('Primary focus keyword',d.focus_keyword)+
    field('Secondary keyword ideas',(Array.isArray(d.secondary_keywords)?d.secondary_keywords:[]).join(', '))+
    field('Likely search intent',d.search_intent)+
    field('Recommended URL slug (review before changing)',r.slug)+
@@ -958,6 +974,8 @@ function onPageDraftText(page){
   'PAGE URL: '+page.url,
   'FOCUS KEYWORD / TOPIC: '+(d.focus_keyword||''),
   'SECONDARY KEYWORD IDEAS: '+(d.secondary_keywords||[]).join(', '),
+  'KEYWORD OPPORTUNITIES:\n'+((d.keyword_research||{}).suggestions||[]).map((x,i)=>(i+1)+'. '+x.keyword+' | '+x.group+' | '+x.intent+' | '+x.relevance_label+' | '+x.source).join('\n'),
+  'KEYWORD MARKET: '+((d.keyword_research||{}).country||'in')+' / '+((d.keyword_research||{}).language||'en'),
   'SEARCH INTENT: '+(d.search_intent||''),
   'CURRENT URL SLUG: '+(c.slug||''),
   'RECOMMENDED URL SLUG: '+(r.slug||''),
@@ -993,10 +1011,10 @@ function exportOnPageSeoCsv(){
   document.getElementById('onpage-status').textContent='Analyze a website first.';return;
  }
  const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
- const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Search intent','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
+ const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Keyword ideas','Keyword groups and intent','Search intent','Keyword market','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
  onPageSeoData.pages.forEach(page=>{
   const d=page.draft||{},r=d.recommended||{},c=d.current||{};
-  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),d.search_intent,c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
+  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword+' ['+x.group+' / '+x.intent+' / '+x.source+']').join(' | '),d.search_intent,((d.keyword_research||{}).country||'')+'/'+((d.keyword_research||{}).language||''),c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
  });
  download(rows.map(row=>row.map(cell).join(',')).join('\r\n'),'on-page-seo-writer-all-pages.csv','text/csv;charset=utf-8;');
 }
@@ -1010,11 +1028,14 @@ async function runOnPageSeoWriter(){
  try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
  if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
  button.disabled=true;button.textContent='Analyzing pages…';
- status.textContent='Checking robots.txt and sitemaps, discovering same-site pages, and writing page-specific SEO drafts. This can take longer for larger websites.';
+ status.textContent='Checking sitemaps and internal links, then collecting localized keyword suggestions for every discovered page. This can take longer for large websites.';
  document.getElementById('onpagewriter-results').classList.remove('hidden');
  document.getElementById('onpage-page-drafts').innerHTML='<div class="empty">Crawling public HTML pages. Please keep this page open until the report appears.</div>';
  try{
-  const query='/api/onpage-seo-writer?url='+encodeURIComponent(parsed.toString())+'&max_pages='+encodeURIComponent(limit);
+  const country=document.getElementById('onpage-country').value;
+  const language=document.getElementById('onpage-language').value;
+  const query='/api/onpage-seo-writer?url='+encodeURIComponent(parsed.toString())+
+   '&max_pages='+encodeURIComponent(limit)+'&country='+encodeURIComponent(country)+'&language='+encodeURIComponent(language);
   const response=await fetch(query,{cache:'no-store'});
   const data=await response.json();
   if(!response.ok)throw new Error(data.detail||'Could not analyze this website.');
