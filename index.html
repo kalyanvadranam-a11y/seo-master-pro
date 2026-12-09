@@ -259,7 +259,7 @@ async function runCompetitor(){
  const status=document.getElementById('compstatus');
  const result=document.getElementById('compresult');
  const button=document.getElementById('compbutton');
- const competitors=raw.split(/[\\n,;]+/).map(x=>x.trim()).filter(Boolean);
+ const competitors=raw.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
  if(!own){status.textContent='Enter your own page URL first.';return;}
  if(!competitors.length){status.textContent='Enter at least one competitor page URL.';return;}
  if(competitors.length>5){status.textContent='Compare up to five competitor page URLs at a time.';return;}
