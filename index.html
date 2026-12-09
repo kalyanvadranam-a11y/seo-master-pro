@@ -406,7 +406,7 @@ function exportBacklinkAudit(){
  const csv=[headers,...values].map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
  download(csv,'backlink-audit-report.csv','text/csv;charset=utf-8;');
 }
-let directBacklinkResults=[],directBacklinkQuery='',directBacklinkTarget='',directBacklinkMode='existing';
+let directBacklinkResults=[],directBacklinkQuery='',directBacklinkTarget='',directBacklinkMode='existing',directBacklinkUrl='',directBacklinkOffset=0,directBacklinkHasMore=false;
 function updateBacklinkFinderMode(){
  const mode=document.getElementById('backlink-finder-mode').value;
  directBacklinkMode=mode;
@@ -416,7 +416,7 @@ function updateBacklinkFinderMode(){
  const help=document.getElementById('backlink-finder-help');
  const button=document.getElementById('direct-backlink-search');
  if(mode==='existing'){
-  help.textContent='Lists actual referring domains already linking to your website in the public Common Crawl graph. Page URLs and anchor text are not supplied by this free source.';
+  help.textContent='Find real referring domains already linking to your website. Use Generate more backlinks below the results to load additional batches. This free source does not provide individual page URLs or anchor text.';
   button.textContent='Find existing backlinks';
  }else if(mode==='gap'){
   help.textContent='Find domains that link to the competitor websites you enter, but were not found linking to your website. These are link-building prospects, not existing backlinks to you.';
@@ -456,17 +456,24 @@ function removeDirectSavedProspect(index){
  saved.splice(index,1);try{localStorage.setItem('seoMasterProDirectBacklinkSaved',JSON.stringify(saved));}catch(_){}
  loadDirectSavedProspects();
 }
-function renderExistingBacklinkResults(data){
- directBacklinkResults=Array.isArray(data.referring_domains)?data.referring_domains:[];
- const total=Number(data.total_referring_domains)||directBacklinkResults.length;
+function renderExistingBacklinkResults(data,append=false){
+ const incoming=Array.isArray(data.referring_domains)?data.referring_domains:[];
+ if(!append)directBacklinkResults=[];
+ const seen=new Set(directBacklinkResults.map(item=>String(item.domain||'').toLowerCase()));
+ incoming.forEach(item=>{
+  const domain=String(item.domain||'').toLowerCase();
+  if(domain&&!seen.has(domain)){seen.add(domain);directBacklinkResults.push(item);}
+ });
+ directBacklinkOffset=Number(data.next_offset??(Number(data.offset||0)+incoming.length));
+ directBacklinkHasMore=!!data.has_more;
+ const total=Number(data.total_referring_domains)||Number(data.total_exported_rows)||directBacklinkResults.length;
  document.getElementById('direct-backlink-caption').textContent=
-  'Target: '+data.target_domain+' · '+total.toLocaleString()+' referring domains · Release: '+(data.data_release||'not reported');
+  'Target: '+data.target_domain+' · '+directBacklinkResults.length.toLocaleString()+' loaded of '+total.toLocaleString()+' referring domains · Release: '+(data.data_release||'not reported');
  if(!directBacklinkResults.length){
   document.getElementById('direct-backlink-results').innerHTML='<div class="empty">The public link graph did not return referring domains for this website. This does not prove that the site has no backlinks; the public crawl may not contain them.</div>';
   return;
  }
- document.getElementById('direct-backlink-results').innerHTML=
-  '<div class="backlink-meta">Returned '+directBacklinkResults.length+' of '+total.toLocaleString()+' referring domains · '+esc(data.provider)+'</div>'+
+ const table='<div class="backlink-meta">Loaded '+directBacklinkResults.length.toLocaleString()+' of '+total.toLocaleString()+' referring domains · '+esc(data.provider)+'</div>'+
   '<div class="backlink-help">'+esc(data.notice)+'</div>'+
   '<div class="tablewrap"><table><thead><tr><th>#</th><th>Referring domain</th><th>OpenPageScore</th><th>PageRank</th><th>Crawl priority</th><th>Last seen</th></tr></thead><tbody>'+
   directBacklinkResults.map((item,index)=>{
@@ -476,6 +483,30 @@ function renderExistingBacklinkResults(data){
     '<td>'+esc(item.openpage_score??'—')+'</td><td>'+esc(item.pagerank_score??'—')+'</td>'+
     '<td>'+esc(item.crawl_priority??'—')+'</td><td>'+esc(item.last_seen??'—')+'</td></tr>';
   }).join('')+'</tbody></table></div>';
+ const moreButton=directBacklinkHasMore?
+  '<div class="formrow" style="margin-top:12px"><button class="btn secondary" id="direct-backlink-more" onclick="loadMoreDirectBacklinks()">Generate more backlinks</button></div>':
+  '<div class="hint">'+(data.export_capped?'The free provider export has reached its 50,000-domain limit.':'All referring domains available in this export have been loaded.')+'</div>';
+ document.getElementById('direct-backlink-results').innerHTML=table+moreButton;
+}
+async function loadMoreDirectBacklinks(){
+ if(directBacklinkMode!=='existing'||!directBacklinkHasMore||!directBacklinkUrl)return;
+ const button=document.getElementById('direct-backlink-more');
+ const status=document.getElementById('direct-backlink-status');
+ if(button){button.disabled=true;button.textContent='Generating next batch…';}
+ status.textContent='Loading the next batch of referring domains…';
+ try{
+  const query='/api/backlink-finder?url='+encodeURIComponent(directBacklinkUrl)+
+   '&mode=existing&limit=100&offset='+encodeURIComponent(directBacklinkOffset);
+  const response=await fetch(query,{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Could not load more referring domains.');
+  renderExistingBacklinkResults(data,true);
+  status.textContent='Loaded '+directBacklinkResults.length.toLocaleString()+' referring domains. '+(directBacklinkHasMore?'Generate more to continue.':'No more records are available in this export.');
+ }catch(error){
+  status.textContent=error.message||'Could not load more referring domains.';
+  const retry=document.getElementById('direct-backlink-more');
+  if(retry){retry.disabled=false;retry.textContent='Retry generate more';}
+ }
 }
 function renderLinkGapResults(data){
  directBacklinkResults=Array.isArray(data.results)?data.results:[];
@@ -515,14 +546,14 @@ async function findDirectBacklinks(){
  const defaultButton=mode==='existing'?'Find existing backlinks':mode==='gap'?'Find competitor link sources':'Find publisher opportunities';
  button.textContent='Searching…';
  resultBox.innerHTML='<div class="empty">Searching the selected backlink data source…</div>';
- directBacklinkResults=[];directBacklinkTarget=parsed.hostname;
+ directBacklinkResults=[];directBacklinkOffset=0;directBacklinkHasMore=false;directBacklinkUrl=parsed.toString();directBacklinkTarget=parsed.hostname;
  try{
   let response,data;
   if(mode==='existing'||mode==='gap'){
    const competitors=document.getElementById('direct-backlink-competitors').value.trim();
    if(mode==='gap'&&!competitors)throw new Error('Enter at least one competitor domain first.');
    const query='/api/backlink-finder?url='+encodeURIComponent(parsed.toString())+
-    '&mode='+encodeURIComponent(mode)+'&limit=500&competitors='+encodeURIComponent(competitors);
+    '&mode='+encodeURIComponent(mode)+'&limit=100&offset=0&competitors='+encodeURIComponent(competitors);
    response=await fetch(query,{cache:'no-store'});
   }else{
    const category=document.getElementById('direct-backlink-type').value;
@@ -539,7 +570,7 @@ async function findDirectBacklinks(){
   directBacklinkMode=mode;
   if(mode==='existing'){
    renderExistingBacklinkResults(data);
-   status.textContent='Existing backlink lookup complete. '+(data.total_referring_domains||directBacklinkResults.length)+' referring domains reported.';
+   status.textContent='Loaded '+directBacklinkResults.length.toLocaleString()+' referring domains. '+(directBacklinkHasMore?'Click Generate more backlinks for the next batch.':'No more records are available in this export.');
   }else if(mode==='gap'){
    renderLinkGapResults(data);
    status.textContent='Competitor link-gap search complete. '+directBacklinkResults.length+' possible link-source domains returned.';
