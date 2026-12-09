@@ -4,7 +4,31 @@
 @media(max-width:900px){.side{width:205px}.grid{grid-template-columns:repeat(2,1fr)}.content{padding:23px}}@media(max-width:650px){.side{display:none}.top{padding:0 18px}.content{padding:20px 14px}.grid{gap:9px}.card{padding:14px}.pagehead{display:block}.formrow{flex-wrap:wrap}.formrow .field{width:100%;flex:auto}.auditgrid{grid-template-columns:1fr}.h1{font-size:23px}}
 </style></head><body><div class="layout"><aside class="side"><div class="brand"><div class="logo">S</div>SEO Master <span style="color:#8da8ff">Pro</span></div><div class="nav"><div class="navlabel">WORKSPACE</div><button class="active" data-page="overview"><span>▦</span>Overview</button><button data-page="keywords"><span>⌕</span>Keyword Research</button><button data-page="audit"><span>◎</span>Website Audit</button><button data-page="competitor"><span>⇄</span>Competitor Research</button><button data-page="saved"><span>▤</span>Saved Research</button><div class="navlabel">RESOURCES</div><button data-page="trends"><span>↗</span>Trends & Insights</button><button data-page="traffic"><span>⌁</span>Traffic Tester</button><button data-page="backlinkaudit"><span>▤</span>Backlink Audit</button><button data-page="linkbuilding"><span>⌁</span>Backlink Finder</button></div><div class="sidefoot"><b style="color:#fff">Free research workspace</b><br>Search suggestions and on-page checks. Search-volume metrics need a separate data provider.</div></aside><main class="main"><header class="top"><div class="crumb" id="crumb">Overview</div><div class="user">S</div></header><div class="content">
 <section id="overview" class="page"><div class="pagehead"><div><div class="eyebrow">SEO WORKSPACE</div><div class="h1">Good day. Ready to grow?</div><div class="sub">Find search ideas, inspect websites, and turn SEO signals into your next actions.</div></div><span class="pill green">● System ready</span></div><div class="grid"><div class="card"><div class="iconbox">⌕</div><div class="metric" id="m-key">—</div><div class="metriclabel">Keyword ideas found this session</div></div><div class="card"><div class="iconbox">◎</div><div class="metric" id="m-audit">—</div><div class="metriclabel">Website audits completed</div></div><div class="card"><div class="iconbox">▤</div><div class="metric" id="m-saved">0</div><div class="metriclabel">Saved research reports</div></div><div class="card"><div class="iconbox">↗</div><div class="metric">Free</div><div class="metriclabel">Data provider plan</div></div></div><div class="card"><div class="paneltitle">Start keyword research</div><div class="sub">Enter a topic, service, or product people might search for.</div><div class="formrow"><input class="field grow" id="quickq" placeholder="e.g. digital marketing course"><select class="field" id="quickcountry"><option value="in">India</option><option value="us">United States</option><option value="gb">United Kingdom</option><option value="ca">Canada</option><option value="au">Australia</option></select><button class="btn" onclick="quickSearch()">Find keywords →</button></div><div class="hint">Uses Google autocomplete suggestions. These are search ideas, not verified monthly search volumes.</div></div><div class="grid" style="grid-template-columns:1fr 1fr"><div class="card"><div class="paneltitle">Website health check</div><div class="sub">Review title tags, descriptions, headings, images, and page content.</div><button class="btn secondary" style="margin-top:16px" onclick="go('audit')">Run website audit →</button></div><div class="card"><div class="paneltitle">Competitor research</div><div class="sub">Inspect a competing page and understand its visible on-page SEO signals.</div><button class="btn secondary" style="margin-top:16px" onclick="go('competitor')">Analyze competitor →</button></div></div></section>
-<section id="keywords" class="page hidden"><div class="pagehead"><div><div class="eyebrow">DISCOVER DEMAND</div><div class="h1">Keyword Research</div><div class="sub">Generate related search phrases from live autocomplete suggestions.</div></div></div><div class="card"><div class="paneltitle">Find keyword ideas</div><div class="formrow"><input id="keywordq" class="field grow" placeholder="Enter a seed keyword"><select id="country" class="field"><option value="in">India</option><option value="us">United States</option><option value="gb">United Kingdom</option><option value="ca">Canada</option><option value="au">Australia</option><option value="de">Germany</option></select><select id="language" class="field"><option value="en">English</option><option value="hi">Hindi</option><option value="te">Telugu</option></select><button class="btn" onclick="searchKeywords()">Search</button></div><div class="status" id="kwstatus"></div><div class="notice">Monthly volume, CPC and difficulty are shown as “Not available” in this free version. Do not mistake autocomplete frequency or our heuristic labels for actual ranking metrics.</div></div><div class="card" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><div class="paneltitle">Keyword suggestions <span class="pill" id="kwcount">0 results</span></div><div class="hint" style="margin:3px 0">Source: Google autocomplete · phrase-level ideas</div></div><div style="display:flex;gap:8px"><button class="btn secondary small" onclick="exportCSV()">↓ CSV</button><button class="btn secondary small" onclick="saveKeywords()">Save</button></div></div><div class="tablewrap"><table><thead><tr><th>Keyword</th><th>Word count</th><th>Intent (estimated)</th><th>Volume</th><th>Difficulty</th></tr></thead><tbody id="kwrows"><tr><td colspan="5" class="empty">Search a keyword to see ideas here.</td></tr></tbody></table></div></div></section>
+<section id="keywords" class="page hidden">
+<div class="pagehead"><div><div class="eyebrow">DISCOVER DEMAND</div><div class="h1">Keyword Research</div><div class="sub">Find related search phrases and generate fresh batches without repeating the same suggestions.</div></div></div>
+<div class="card">
+ <div class="paneltitle">Find relevant keyword ideas</div>
+ <div class="formrow">
+  <input id="keywordq" class="field grow" placeholder="Enter a seed keyword, e.g. digital marketing">
+  <select id="country" class="field"><option value="in">India</option><option value="us">United States</option><option value="gb">United Kingdom</option><option value="ca">Canada</option><option value="au">Australia</option><option value="de">Germany</option></select>
+  <select id="language" class="field"><option value="en">English</option><option value="hi">Hindi</option><option value="te">Telugu</option></select>
+  <button class="btn" onclick="searchKeywords()">Search</button>
+ </div>
+ <div class="status" id="kwstatus" aria-live="polite"></div>
+ <div class="notice">Keyword ideas are filtered to keep the main words in your search phrase. Monthly search volume and SEO difficulty are separate metrics and require a connected keyword-data provider. They are shown clearly as unavailable until a provider is connected—no fake numbers are added.</div>
+</div>
+<div class="card" style="margin-top:16px">
+ <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+  <div><div class="paneltitle">Keyword suggestions <span class="pill" id="kwcount">0 results</span></div><div class="hint" id="kwbatchlabel" style="margin:3px 0">Source: Google autocomplete · relevance-filtered ideas</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+   <button class="btn secondary small" id="kwmore" onclick="generateMoreKeywords()" disabled>↻ Generate more</button>
+   <button class="btn secondary small" onclick="exportCSV()">↓ CSV</button>
+   <button class="btn secondary small" onclick="saveKeywords()">Save</button>
+  </div>
+ </div>
+ <div class="tablewrap"><table><thead><tr><th>Keyword</th><th>Word count</th><th>Intent</th><th>Monthly volume</th><th>SEO difficulty</th></tr></thead><tbody id="kwrows"><tr><td colspan="5" class="empty">Search a keyword to see relevant ideas here.</td></tr></tbody></table></div>
+</div>
+</section>
 <section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Inspect one public page, show evidence for each check, and separate technical findings from optional observations.</div></div></div><div class="card"><div class="paneltitle">Audit a website page</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="competitor" class="page hidden"><div class="pagehead"><div><div class="eyebrow">COMPETITIVE INTELLIGENCE</div><div class="h1">Competitor Research</div><div class="sub">Inspect a competitor URL and review its on-page SEO signals.</div></div></div><div class="card"><div class="paneltitle">Analyze competitor page</div><div class="formrow"><input id="compurl" class="field grow" placeholder="https://competitor.com/page"><button class="btn" onclick="runCompetitor()">Analyze competitor</button></div><div class="status" id="compstatus"></div></div><div id="compresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="saved" class="page hidden"><div class="pagehead"><div><div class="eyebrow">YOUR LIBRARY</div><div class="h1">Saved Research</div><div class="sub">Your saved keyword lists and audit reports, stored in the local database.</div></div><button class="btn secondary" onclick="loadSaved()">Refresh</button></div><div class="card"><div id="savedlist" class="empty">Loading saved research…</div></div></section>
@@ -107,10 +131,70 @@
 <div class="notice"><b>Important:</b> Search results are potential publishers, not guaranteed backlink placements. This tool finds links to review; it does not automatically post links on third-party websites. Avoid bulk link submissions and low-quality directory or profile spam.</div>
 </section>
 </div><div class="footer">SEO Master Pro · Free-first SEO research workspace · Data sources are labelled transparently</div></main></div><script>
-let keywordData=[],auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',saved:'Saved Research',trends:'Trends & Insights',traffic:'Traffic Tester',backlinkaudit:'Backlink Audit',linkbuilding:'Backlink Finder'})[page];if(page==='saved')loadSaved();}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
-async function searchKeywords(){let q=document.getElementById('keywordq').value.trim();if(!q)return alert('Enter a keyword first.');let s=document.getElementById('kwstatus');s.textContent='Finding live suggestions…';document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Searching…</td></tr>';try{let u='/api/keywords?q='+encodeURIComponent(q)+'&country='+document.getElementById('country').value+'&language='+document.getElementById('language').value+'&limit=100';let r=await fetch(u);let d=await r.json();if(!r.ok)throw Error(d.detail||'Search failed');keywordData=d.keywords;document.getElementById('kwcount').textContent=d.count+' results';document.getElementById('m-key').textContent=d.count;document.getElementById('kwrows').innerHTML=d.keywords.map(x=>`<tr><td><b>${esc(x.keyword)}</b></td><td>${x.words}</td><td><span class="pill">${x.intent}</span></td><td class="muted">Not available</td><td class="muted">Not available</td></tr>`).join('')||'<tr><td colspan="5" class="empty">No suggestions returned. Try another phrase.</td></tr>';s.textContent=d.notice;}catch(e){s.textContent=e.message;document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Search could not be completed.</td></tr>'}}
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function exportCSV(){if(!keywordData.length)return alert('Search for keywords first.');let rows=[['Keyword','Word count','Intent','Search volume','Difficulty','CPC','Source'],...keywordData.map(x=>[x.keyword,x.words,x.intent,'Not available','Not available','Not available',x.source])];let csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');download(csv,'seo-master-keywords.csv','text/csv')}
-function download(data,name,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}async function saveKeywords(){if(!keywordData.length)return alert('No keyword data to save.');let q=document.getElementById('keywordq').value;let r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'keywords',label:'Keywords: '+q,query:q,keywords:keywordData})});if(r.ok){alert('Keyword research saved.');loadCounts()}}
+let keywordData=[],keywordBatch=0,keywordQuery='',auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',competitor:'Competitor Research',saved:'Saved Research',trends:'Trends & Insights',traffic:'Traffic Tester',backlinkaudit:'Backlink Audit',linkbuilding:'Backlink Finder'})[page];if(page==='saved')loadSaved();}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
+function keywordMetric(value,label){
+ if(value===null||value===undefined||value==='')return label||'Provider not connected';
+ return typeof value==='number'?Number(value).toLocaleString():String(value);
+}
+function renderKeywordRows(){
+ const rows=document.getElementById('kwrows');
+ rows.innerHTML=keywordData.map(x=>'<tr><td><b>'+esc(x.keyword)+'</b></td><td>'+esc(x.words)+'</td><td><span class="pill">'+esc(x.intent)+'</span></td><td class="muted">'+esc(keywordMetric(x.volume,x.volume_label))+'</td><td class="muted">'+esc(keywordMetric(x.difficulty,x.difficulty_label))+'</td></tr>').join('')||
+  '<tr><td colspan="5" class="empty">No relevant suggestions returned for this batch. Click Generate more to try the next batch.</td></tr>';
+ document.getElementById('kwcount').textContent=keywordData.length+' unique results';
+ document.getElementById('m-key').textContent=keywordData.length;
+}
+async function requestKeywordBatch(batch,append){
+ const q=document.getElementById('keywordq').value.trim();
+ if(!q){alert('Enter a keyword first.');return;}
+ const status=document.getElementById('kwstatus');
+ const more=document.getElementById('kwmore');
+ const searchButton=document.querySelector('#keywords .formrow .btn');
+ if(batch===0){keywordData=[];keywordQuery=q;keywordBatch=0;}
+ status.textContent=append?'Finding another set of relevant suggestions…':'Finding relevant suggestions…';
+ if(!append)document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Searching Google suggestions…</td></tr>';
+ if(more)more.disabled=true;
+ if(searchButton)searchButton.disabled=true;
+ try{
+  const u='/api/keywords?q='+encodeURIComponent(q)+'&country='+document.getElementById('country').value+
+   '&language='+document.getElementById('language').value+'&limit=100&batch='+batch;
+  const r=await fetch(u,{cache:'no-store'});
+  const d=await r.json();
+  if(!r.ok)throw Error(d.detail||'Keyword search failed.');
+  const existing=new Set(keywordData.map(x=>String(x.keyword||'').toLocaleLowerCase()));
+  let added=0;
+  (d.keywords||[]).forEach(item=>{
+   const key=String(item.keyword||'').toLocaleLowerCase();
+   if(key&&!existing.has(key)){existing.add(key);keywordData.push(item);added++;}
+  });
+  keywordBatch=batch;keywordQuery=q;
+  renderKeywordRows();
+  document.getElementById('kwbatchlabel').textContent='Source: Google autocomplete · Batch '+(batch+1)+' · '+added+' new ideas in this batch';
+  status.textContent=append?(added?'Added '+added+' new relevant keywords. '+d.notice:'No new unique phrases in this batch. Click Generate more to try another batch.') : d.notice;
+  if(more)more.disabled=false;
+ }catch(e){
+  status.textContent=e.message||'Keyword search could not be completed.';
+  if(!append)document.getElementById('kwrows').innerHTML='<tr><td colspan="5" class="empty">Search could not be completed. Please try again.</td></tr>';
+  if(more)more.disabled=keywordData.length===0;
+ }finally{
+  if(searchButton)searchButton.disabled=false;
+ }
+}
+function searchKeywords(){return requestKeywordBatch(0,false);}
+function generateMoreKeywords(){
+ const q=document.getElementById('keywordq').value.trim();
+ if(!q)return alert('Enter a keyword first.');
+ if(q!==keywordQuery){return searchKeywords();}
+ return requestKeywordBatch(keywordBatch+1,true);
+}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function exportCSV(){
+ if(!keywordData.length)return alert('Search for keywords first.');
+ let rows=[['Keyword','Word count','Intent','Monthly search volume','SEO difficulty','CPC','Source'],
+  ...keywordData.map(x=>[x.keyword,x.words,x.intent,x.volume??'Not connected',x.difficulty??'Not connected',x.cpc??'Not connected',x.source])];
+ let csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');
+ download(csv,'seo-master-keywords.csv','text/csv');
+}
+function download(data,name,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}async function saveKeywords(){if(!keywordData.length)return alert('No keyword data to save.');let q=document.getElementById('keywordq').value;let r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'keywords',label:'Keywords: '+q,query:q,batches_included:keywordBatch+1,keywords:keywordData})});if(r.ok){alert('Keyword research saved.');loadCounts()}}
 async function runAudit(){let url=document.getElementById('auditurl').value.trim();if(!url)return alert('Enter a website URL.');let s=document.getElementById('auditstatus');s.textContent='Fetching and analyzing page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'auditresult');s.textContent='Audit complete.';auditCount++;document.getElementById('m-audit').textContent=auditCount;}catch(e){s.textContent=e.message}}
 async function runCompetitor(){let url=document.getElementById('compurl').value.trim();if(!url)return alert('Enter a competitor URL.');let s=document.getElementById('compstatus');s.textContent='Analyzing competitor page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'compresult');s.textContent='Competitor page analysis complete.';}catch(e){s.textContent=e.message}}
 function showAudit(d,id){
