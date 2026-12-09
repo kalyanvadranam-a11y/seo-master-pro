@@ -757,9 +757,10 @@ def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content=
         elif source == 'Existing H1':
             score += 4
         if re.search(r'\b(best|top|leading|trusted|professional)\b', low):
-            score += 2
+            score += 3
         if location_for(value):
-            score += 5
+            # Prefer a specific service + locality + city query over a generic city-only phrase.
+            score += 8
         if len(value.split()) < 3:
             score -= 10
         if len(value) > 105:
