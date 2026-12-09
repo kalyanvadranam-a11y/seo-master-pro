@@ -225,12 +225,15 @@ function showAudit(d,id){
   pass:{label:'PASS',cls:'pass',symbol:'✓'},
   warning:{label:'REVIEW',cls:'fail',symbol:'!'},
   fail:{label:'FAIL',cls:'fail',symbol:'×'},
-  info:{label:'INFO',cls:'muted',symbol:'i'}
+  info:{label:'INFO',cls:'muted',symbol:'i'},
+  not_applicable:{label:'N/A',cls:'muted',symbol:'—'}
  };
  const checkRows=(d.checks||[]).map(x=>{
   const state=statusMeta[x.status]||statusMeta[x.passed?'pass':'warning'];
-  const points=typeof x.points==='number'&&typeof x.max_points==='number'
-   ?'<div class="backlink-meta">Score weight: '+x.points+' / '+x.max_points+'</div>':'';
+  const points=x.applicable===false
+   ?'<div class="backlink-meta">Not included in score (not applicable)</div>'
+   :(typeof x.points==='number'&&typeof x.max_points==='number'
+    ?'<div class="backlink-meta">Score: '+x.points+' / '+x.max_points+' points</div>':'');
   return '<div class="check"><div style="min-width:0"><b>'+esc(x.name)+'</b>'+
    '<div class="hint" style="margin:4px 0 0">Evidence: '+esc(x.evidence||'Not returned')+'</div>'+
    (x.advice?'<div class="hint" style="margin:4px 0 0">Action: '+esc(x.advice)+'</div>':'')+
@@ -261,11 +264,14 @@ function showAudit(d,id){
  const details=detailRows.map(x=>'<tr><td class="muted">'+esc(x[0])+'</td><td>'+esc(x[1]??'Not returned')+'</td></tr>').join('');
  const score=Number.isFinite(Number(d.score))?Number(d.score):0;
  const scoreColor=score>=85?'var(--green)':score>=65?'#b7791f':'var(--red)';
+ const scoreBreakdown=(typeof d.score_earned==='number'&&typeof d.score_available==='number')
+  ?'<div class="hint">Earned '+d.score_earned+' of '+d.score_available+' available points · '+(d.score_scored_checks||0)+' checks scored · '+(d.score_not_applicable_checks||0)+' not applicable</div>':'';
  el.innerHTML=
   '<div class="auditgrid">'+
-   '<div class="card"><div class="paneltitle">Technical checklist score</div>'+
+   '<div class="card"><div class="paneltitle">'+esc(d.score_label||'On-page technical audit score')+'</div>'+
    '<div class="score" style="color:'+scoreColor+'">'+score+'<span style="font-size:17px">/100</span></div>'+
-   '<div class="sub">'+esc(d.score_note||'A technical checklist score, not a Google ranking score.')+'</div>'+
+   '<div class="sub">'+esc(d.score_note||'An internal diagnostic score, not a Google ranking score.')+'</div>'+
+   scoreBreakdown+
    '<div class="hint">HTTP '+esc(d.status)+' · '+esc(d.url)+'</div>'+
    '<button class="btn secondary small" style="margin-top:14px" onclick="saveAudit(\''+id+'\')">Save report</button></div>'+
    '<div class="card"><div class="paneltitle">Scored technical checks</div>'+
