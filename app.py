@@ -1244,7 +1244,7 @@ def competitor_compare(url: str, competitors: str, request: FastAPIRequest):
     own_url = (url or '').strip()
     if not own_url or len(own_url) > 2048:
         raise HTTPException(400, 'Enter your own public website page URL.')
-    raw_competitors = [item.strip() for item in re.split(r'[,;\\n]+', str(competitors or '')) if item.strip()]
+    raw_competitors = [item.strip() for item in re.split(r'[,;\n]+', str(competitors or '')) if item.strip()]
     if not raw_competitors:
         raise HTTPException(400, 'Enter at least one competitor page URL.')
     if len(raw_competitors) > 5:
@@ -1316,6 +1316,11 @@ def competitor_compare(url: str, competitors: str, request: FastAPIRequest):
     own_checks = {item.get('name'): item for item in own_report.get('checks') or []}
     comparison_names = []
     comparison_category = {}
+    for item in own_report.get('checks') or []:
+        name = item.get('name')
+        if name and name not in comparison_names:
+            comparison_names.append(name)
+            comparison_category[name] = item.get('category') or 'Other'
     for site in usable_competitors:
         for item in (site['report'].get('checks') or []):
             name = item.get('name')
@@ -1374,6 +1379,9 @@ def competitor_compare(url: str, competitors: str, request: FastAPIRequest):
     # Compare optional observations separately; absence is a review opportunity,
     # not a technical failure or a ranking guarantee.
     observation_names = []
+    for item in own_report.get('observations') or []:
+        if item.get('name') and item['name'] not in observation_names:
+            observation_names.append(item['name'])
     for site in usable_competitors:
         for item in site['report'].get('observations') or []:
             if item.get('name') and item['name'] not in observation_names:
@@ -1408,6 +1416,10 @@ def competitor_compare(url: str, competitors: str, request: FastAPIRequest):
     for site in usable_competitors:
         report = site['report']
         headings = [
+            {'level': 'H1', 'text': value}
+            for value in report.get('h1') or []
+            if str(value).strip().casefold() not in set(str(x).strip().casefold() for x in own_report.get('h1') or [])
+        ] + [
             {'level': 'H2', 'text': value}
             for value in report.get('h2') or [] if str(value).strip().casefold() not in own_h2
         ] + [
