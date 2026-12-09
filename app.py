@@ -970,18 +970,20 @@ def _keyword_core_tokens(value):
     return [token for token in re.findall(r'[a-z0-9]+', str(value or '').lower())
             if token not in _KEYWORD_STOP_WORDS]
 
+def _keyword_token_roots(token):
+    roots={token}
+    if len(token)>4 and token.endswith('ies'):
+        roots.add(token[:-3]+'y')
+    if len(token)>3 and token.endswith('s'):
+        roots.add(token[:-1])
+    if len(token)>5 and token.endswith('es'):
+        roots.add(token[:-2])
+    return roots
+
 def _keyword_token_matches(seed_token, candidate_tokens):
-    if seed_token in candidate_tokens:
-        return True
-    # Allow common singular/plural variants without accepting unrelated terms.
-    variants = {seed_token}
-    if len(seed_token) > 4 and seed_token.endswith('ies'):
-        variants.add(seed_token[:-3] + 'y')
-    if len(seed_token) > 3 and seed_token.endswith('s'):
-        variants.add(seed_token[:-1])
-    if len(seed_token) > 5 and seed_token.endswith('es'):
-        variants.add(seed_token[:-2])
-    return any(token in variants for token in candidate_tokens)
+    seed_roots=_keyword_token_roots(seed_token)
+    return any(seed_roots.intersection(_keyword_token_roots(token))
+               for token in candidate_tokens)
 
 @app.get('/api/keywords')
 def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int=0):
