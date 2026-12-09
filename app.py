@@ -1176,6 +1176,310 @@ def audit(url:str):
     try:return fetch(url)
     except Exception as e: raise HTTPException(400, str(e) if isinstance(e, ValueError) else 'Could not fetch this page. It may block automated requests or be temporarily unavailable.')
 
+
+_COMPETITOR_COMPARE_CALLS = []
+_COMPETITOR_COMPARE_PER_IP_PER_HOUR = 15
+
+
+def _compare_public_page(url):
+    """Fetch one page and turn ordinary fetch errors into a comparable result."""
+    try:
+        report = fetch(url)
+        parsed = urlparse(report.get('url') or url)
+        return {
+            'ok': True,
+            'url': report.get('url') or url,
+            'domain': (parsed.hostname or '').lower().removeprefix('www.'),
+            'score': report.get('score'),
+            'score_label': report.get('score_label'),
+            'status': report.get('status'),
+            'report': report
+        }
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, ValueError) else (
+            'Could not fetch this page. It may block automated requests or be temporarily unavailable.'
+        )
+        return {'ok': False, 'url': url, 'domain': (urlparse(url).hostname or '').lower().removeprefix('www.'), 'error': message}
+
+
+def _competitor_compare_fields(report):
+    """Comparable page facts; informational counts are not treated as ranking scores."""
+    return [
+        {'name': 'Page title', 'value': report.get('title') or 'Missing'},
+        {'name': 'Title length', 'value': report.get('title_length', 0)},
+        {'name': 'Title element count', 'value': report.get('title_count', 0)},
+        {'name': 'Meta description', 'value': report.get('description') or 'Missing'},
+        {'name': 'Meta description length', 'value': report.get('description_length', 0)},
+        {'name': 'H1 headings', 'value': report.get('h1') or []},
+        {'name': 'H2 headings', 'value': report.get('h2') or []},
+        {'name': 'H3 headings', 'value': report.get('h3') or []},
+        {'name': 'Visible words in returned HTML', 'value': report.get('word_count', 0)},
+        {'name': 'Canonical URL', 'value': report.get('canonical') or 'Not set'},
+        {'name': 'Mobile viewport', 'value': report.get('viewport') or 'Missing'},
+        {'name': 'HTML language', 'value': report.get('language') or 'Missing'},
+        {'name': 'Images', 'value': report.get('images', 0)},
+        {'name': 'Images missing alt attribute', 'value': report.get('images_missing_alt', 0)},
+        {'name': 'Links with href', 'value': report.get('links', 0)},
+        {'name': 'Internal links', 'value': report.get('internal_links', 0)},
+        {'name': 'External links', 'value': report.get('external_links', 0)},
+        {'name': 'Hreflang declarations', 'value': report.get('hreflang_count', 0)},
+        {'name': 'Valid JSON-LD blocks', 'value': report.get('jsonld_valid_blocks', 0)},
+        {'name': 'Invalid JSON-LD blocks', 'value': report.get('jsonld_invalid_blocks', 0)},
+        {'name': 'Detected schema types', 'value': report.get('schema_types') or []},
+        {'name': 'robots.txt HTTP status', 'value': report.get('robots_txt_status')},
+        {'name': 'Sitemap observations', 'value': [
+            {
+                'kind': item.get('kind'),
+                'status': item.get('status'),
+                'entries': item.get('entries'),
+                'url': item.get('url')
+            } for item in report.get('sitemaps') or []
+        ]}
+    ]
+
+
+@app.get('/api/competitor-compare')
+def competitor_compare(url: str, competitors: str, request: FastAPIRequest):
+    """Compare one owned/reference page with up to five competitor pages using the same HTML audit."""
+    own_url = (url or '').strip()
+    if not own_url or len(own_url) > 2048:
+        raise HTTPException(400, 'Enter your own public website page URL.')
+    raw_competitors = [item.strip() for item in re.split(r'[,;\\n]+', str(competitors or '')) if item.strip()]
+    if not raw_competitors:
+        raise HTTPException(400, 'Enter at least one competitor page URL.')
+    if len(raw_competitors) > 5:
+        raise HTTPException(400, 'Compare up to five competitor page URLs at a time.')
+
+    # Normalize schemes and reject malformed URLs before launching network requests.
+    def normalize_page_url(value):
+        candidate = value if re.match(r'^https?://', value, flags=re.I) else 'https://' + value
+        parsed = urlparse(candidate)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError('Enter a valid public HTTP or HTTPS page URL: ' + value)
+        if parsed.port and parsed.port not in (80, 443):
+            raise ValueError('Only standard HTTP/HTTPS ports are supported: ' + value)
+        return parsed._replace(fragment='').geturl(), parsed.hostname.lower().removeprefix('www.')
+
+    try:
+        own_url, own_domain = normalize_page_url(own_url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    competitor_urls, seen_domains = [], {own_domain}
+    for raw in raw_competitors:
+        if len(raw) > 2048:
+            raise HTTPException(400, 'A competitor URL is too long.')
+        try:
+            candidate, domain = normalize_page_url(raw)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if domain in seen_domains:
+            continue
+        seen_domains.add(domain)
+        competitor_urls.append(candidate)
+    if not competitor_urls:
+        raise HTTPException(400, 'Enter competitor domains different from your own website.')
+
+    now = datetime.now(timezone.utc).timestamp()
+    ip = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+    if not ip and request.client:
+        ip = request.client.host
+    ip = ip or 'unknown'
+    global _COMPETITOR_COMPARE_CALLS
+    _COMPETITOR_COMPARE_CALLS = [
+        item for item in _COMPETITOR_COMPARE_CALLS
+        if item['ts'] > now - 3600
+    ]
+    recent_ip = sum(1 for item in _COMPETITOR_COMPARE_CALLS if item['ip'] == ip)
+    if recent_ip >= _COMPETITOR_COMPARE_PER_IP_PER_HOUR:
+        raise HTTPException(429, 'This connection has used its 15 competitor comparisons for the last 60 minutes. Please retry later.')
+    _COMPETITOR_COMPARE_CALLS.append({'ts': now, 'ip': ip})
+
+    # Fetch in parallel so a comparison does not wait for each site one by one.
+    urls = [own_url] + competitor_urls
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(urls))) as pool:
+        results = list(pool.map(_compare_public_page, urls))
+    own = results[0]
+    if not own.get('ok'):
+        raise HTTPException(400, 'Could not analyze your page: ' + own.get('error', 'Unknown fetch error'))
+
+    sites = [own] + results[1:]
+    usable_competitors = [site for site in sites[1:] if site.get('ok')]
+    if not usable_competitors:
+        errors = [
+            {'url': site.get('url'), 'error': site.get('error')}
+            for site in sites[1:]
+        ]
+        raise HTTPException(502, 'None of the competitor pages could be analyzed. Check the URLs or try pages that allow public access. Details: ' + json.dumps(errors, ensure_ascii=False))
+
+    own_report = own['report']
+    own_checks = {item.get('name'): item for item in own_report.get('checks') or []}
+    comparison_names = []
+    comparison_category = {}
+    for site in usable_competitors:
+        for item in (site['report'].get('checks') or []):
+            name = item.get('name')
+            if name and name not in comparison_names:
+                comparison_names.append(name)
+                comparison_category[name] = item.get('category') or 'Other'
+
+    check_comparison, gaps, competitor_passes = [], [], []
+    for name in comparison_names:
+        yours = own_checks.get(name)
+        peer_items = []
+        for site in usable_competitors:
+            peer = next((item for item in site['report'].get('checks') or [] if item.get('name') == name), None)
+            peer_items.append({
+                'url': site['url'], 'domain': site['domain'],
+                'status': (peer or {}).get('status', 'not_returned'),
+                'applicable': (peer or {}).get('applicable'),
+                'passed': (peer or {}).get('passed'),
+                'evidence': (peer or {}).get('evidence', 'Not returned'),
+                'advice': (peer or {}).get('advice', '')
+            })
+        competitor_winners = [item for item in peer_items if item['status'] == 'pass']
+        your_status = (yours or {}).get('status', 'not_returned')
+        row = {
+            'name': name,
+            'category': comparison_category.get(name, 'Other'),
+            'yours': {
+                'status': your_status,
+                'applicable': (yours or {}).get('applicable'),
+                'passed': (yours or {}).get('passed'),
+                'evidence': (yours or {}).get('evidence', 'Not returned'),
+                'advice': (yours or {}).get('advice', '')
+            },
+            'competitors': peer_items,
+            'competitors_passed': len(competitor_winners),
+            'gap': bool(competitor_winners) and your_status != 'pass',
+            'optional_on_yours': your_status == 'not_applicable'
+        }
+        check_comparison.append(row)
+        if row['gap']:
+            gaps.append({
+                'name': name,
+                'category': row['category'],
+                'your_status': your_status,
+                'your_evidence': row['yours']['evidence'],
+                'your_advice': row['yours']['advice'],
+                'competitors_with_pass': [
+                    {'domain': item['domain'], 'url': item['url'], 'evidence': item['evidence']}
+                    for item in competitor_winners
+                ],
+                'note': ('Not applicable on your page, but present/passing on a competitor page; review whether it fits your page.' if row['optional_on_yours'] else 'One or more analyzed competitors pass this check while your page does not.')
+            })
+        elif competitor_winners and your_status == 'pass':
+            competitor_passes.append(name)
+
+    # Compare optional observations separately; absence is a review opportunity,
+    # not a technical failure or a ranking guarantee.
+    observation_names = []
+    for site in usable_competitors:
+        for item in site['report'].get('observations') or []:
+            if item.get('name') and item['name'] not in observation_names:
+                observation_names.append(item['name'])
+    optional_comparison = []
+    for name in observation_names:
+        own_item = next((item for item in own_report.get('observations') or [] if item.get('name') == name), None)
+        peers = []
+        for site in usable_competitors:
+            item = next((x for x in site['report'].get('observations') or [] if x.get('name') == name), None)
+            if item:
+                peers.append({
+                    'domain': site['domain'], 'url': site['url'],
+                    'status': item.get('status', 'info'),
+                    'evidence': item.get('evidence', ''),
+                    'advice': item.get('advice', '')
+                })
+        optional_comparison.append({
+            'name': name,
+            'yours_present': bool(own_item),
+            'your_evidence': (own_item or {}).get('evidence', 'Not observed on your page'),
+            'competitors': peers,
+            'competitor_only': bool(peers) and not own_item
+        })
+
+    # Content differences that can be acted on: competitor headings/schema types
+    # absent from the reference page. Word counts are context only, not targets.
+    own_h2 = set(str(x).strip().casefold() for x in own_report.get('h2') or [])
+    own_h3 = set(str(x).strip().casefold() for x in own_report.get('h3') or [])
+    own_schema = set(str(x).strip().casefold() for x in own_report.get('schema_types') or [])
+    content_gaps = []
+    for site in usable_competitors:
+        report = site['report']
+        headings = [
+            {'level': 'H2', 'text': value}
+            for value in report.get('h2') or [] if str(value).strip().casefold() not in own_h2
+        ] + [
+            {'level': 'H3', 'text': value}
+            for value in report.get('h3') or [] if str(value).strip().casefold() not in own_h3
+        ]
+        schemas = [
+            value for value in report.get('schema_types') or []
+            if str(value).strip().casefold() not in own_schema
+        ]
+        if headings or schemas:
+            content_gaps.append({
+                'competitor': site['domain'],
+                'url': site['url'],
+                'headings_missing_on_yours': headings,
+                'schema_types_missing_on_yours': schemas
+            })
+
+    fields = _competitor_compare_fields(own_report)
+    field_comparison = []
+    for field in fields:
+        name = field['name']
+        key = name
+        row = {'name': name, 'yours': field['value'], 'competitors': []}
+        field_key_by_name = {
+            'Page title': 'title', 'Title length': 'title_length', 'Title element count': 'title_count',
+            'Meta description': 'description', 'Meta description length': 'description_length',
+            'H1 headings': 'h1', 'H2 headings': 'h2', 'H3 headings': 'h3',
+            'Visible words in returned HTML': 'word_count', 'Canonical URL': 'canonical',
+            'Mobile viewport': 'viewport', 'HTML language': 'language', 'Images': 'images',
+            'Images missing alt attribute': 'images_missing_alt', 'Links with href': 'links',
+            'Internal links': 'internal_links', 'External links': 'external_links',
+            'Hreflang declarations': 'hreflang_count', 'Valid JSON-LD blocks': 'jsonld_valid_blocks',
+            'Invalid JSON-LD blocks': 'jsonld_invalid_blocks', 'Detected schema types': 'schema_types',
+            'robots.txt HTTP status': 'robots_txt_status', 'Sitemap observations': 'sitemaps'
+        }
+        data_key = field_key_by_name[name]
+        row['competitors'] = [
+            {'domain': site['domain'], 'url': site['url'], 'value': site['report'].get(data_key)}
+            for site in usable_competitors
+        ]
+        field_comparison.append(row)
+
+    return {
+        'ok': True,
+        'own_page': {'url': own['url'], 'domain': own['domain'], 'score': own['score'], 'status': own['status']},
+        'competitors': [
+            {'url': site['url'], 'domain': site['domain'], 'score': site['score'], 'status': site['status']}
+            for site in usable_competitors
+        ],
+        'failed_competitors': [
+            {'url': site.get('url'), 'error': site.get('error')}
+            for site in sites[1:] if not site.get('ok')
+        ],
+        'summary': {
+            'competitors_requested': len(competitor_urls),
+            'competitors_analyzed': len(usable_competitors),
+            'technical_gaps': len(gaps),
+            'competitor_passes': len(competitor_passes),
+            'optional_comparisons': len(optional_comparison),
+            'content_gap_pages': len(content_gaps)
+        },
+        'check_comparison': check_comparison,
+        'technical_gaps': gaps,
+        'optional_comparisons': optional_comparison,
+        'content_gaps': content_gaps,
+        'field_comparison': field_comparison,
+        'score_note': 'The score is an internal on-page diagnostic calculated over applicable checks. It is not a Google ranking score. Competitor differences are observations from returned server HTML, not proof that a feature causes higher rankings.',
+        'audit_scope': 'This compares the exact page URLs entered. It does not crawl entire websites, inspect private analytics/Search Console data, execute JavaScript, or measure Core Web Vitals.'
+    }
+
+
 @app.post('/api/save')
 def save(data:dict):
     kind=str(data.get('kind','keyword'))[:30]; label=str(data.get('label','Saved research'))[:200]
