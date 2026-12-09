@@ -675,9 +675,8 @@ _ONPAGE_H1_STOPWORDS = {
 
 
 def _onpage_h1_clean(value):
-    """Turn a search-result title into a readable on-page topic phrase."""
+    """Extract a natural page topic from a title or heading."""
     text = re.sub(r'\s+', ' ', str(value or '')).strip()
-    # Remove common title-brand separators and promotional calls to action.
     text = re.split(r'\s+(?:\||·)\s+', text, maxsplit=1)[0].strip()
     text = re.sub(
         r'\b(?:apply\s+now|click\s+here|read\s+more|know\s+more|visit\s+now|'
@@ -697,164 +696,144 @@ def _onpage_h1_tokens(value):
     }
 
 
-def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic):
-    """Recommend a visible H1 from the page topic and its observed section structure."""
-    title = re.sub(r'\s+', ' ', str(title or '')).strip()
-    current_h1s = [_onpage_h1_clean(item) for item in (h1_values or []) if str(item or '').strip()]
-    current_h1s = [item for item in current_h1s if item]
-    title_core = _onpage_h1_clean(title)
-    topic_core = _onpage_h1_clean(topic)
-
-    # Prefer the current H1 that best describes the SEO title/topic, not a logo or short utility label.
-    reference_tokens = _onpage_h1_tokens(topic_core or title_core)
-    if current_h1s:
-        def heading_score(value):
-            tokens = _onpage_h1_tokens(value)
-            overlap = len(tokens.intersection(reference_tokens)) / max(1, len(reference_tokens))
-            return (overlap, min(len(tokens), 12), -abs(len(value) - 55))
-        best_current = max(current_h1s, key=heading_score)
-    else:
-        best_current = ''
-
-    main_topic = best_current or title_core or topic_core
-    if not main_topic:
-        main_topic = 'Page Overview'
-    if len(main_topic) > 82:
-        main_topic = main_topic[:79].rsplit(' ', 1)[0].rstrip(' ,;:-')
-
-    current_tokens = _onpage_h1_tokens(best_current)
-    title_tokens = _onpage_h1_tokens(title_core)
-    title_overlap = (
-        len(current_tokens.intersection(title_tokens)) / max(1, min(len(current_tokens), len(title_tokens)))
-        if current_tokens and title_tokens else 0
-    )
-    repeats_title = bool(best_current and title_core and title_overlap >= 0.84)
-
-    # Use real H2/H3 topics as supporting detail; never invent a section that is not on the page.
-    heading_values = []
-    for value in list(h2_values or [])[:12] + list(h3_values or [])[:8]:
-        cleaned = re.sub(r'\s+', ' ', str(value or '')).strip()
-        if cleaned and cleaned.casefold() not in {item.casefold() for item in heading_values}:
-            heading_values.append(cleaned)
-
-    heading_patterns = [
-        (r'\b(eligibility|eligible|qualification|qualifications|who can apply|criteria)\b', 'Eligibility Criteria'),
-        (r'\b(salary|pay scale|stipend|compensation|salary package|pay package)\b', 'Salary & Benefits'),
-        (r'\b(application|how to apply|apply online|registration|register online)\b', 'Application Process'),
-        (r'\b(job description|job role|role overview|responsibilities|duties)\b', 'Role Details'),
-        (r'\b(skills|technical skills|requirements|prerequisites)\b', 'Skills & Requirements'),
-        (r'\b(important dates|last date|deadline|application dates|schedule)\b', 'Important Dates'),
-        (r'\b(documents|document checklist|proof required)\b', 'Required Documents'),
-        (r'\b(fee|fees|payment|tuition|cost)\b', 'Fees & Payment'),
-        (r'\b(syllabus|exam pattern|exam structure)\b', 'Syllabus & Exam Pattern'),
-        (r'\b(result|results|admit card|hall ticket|cut.?off)\b', 'Results & Admit Card'),
-        (r'\b(features|benefits|advantages)\b', 'Features & Benefits'),
-        (r'\b(steps|step by step|process|procedure|how it works)\b', 'Steps & Process'),
-        (r'\b(location|work location|job location|where to apply)\b', 'Location Details')
+def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content='', keyword_suggestions=None):
+    """Build one concise keyword-first H1; never concatenate H2/H3 labels into it."""
+    title_clean = _onpage_h1_clean(title)
+    topic_clean = _onpage_h1_clean(topic)
+    current = [_onpage_h1_clean(value) for value in (h1_values or []) if str(value or '').strip()]
+    current = [value for value in current if value]
+    suggestions = [
+        _onpage_h1_clean(item.get('keyword'))
+        for item in (keyword_suggestions or [])
+        if isinstance(item, dict) and item.get('keyword')
     ]
-    generic_headings = {
-        'introduction', 'overview', 'conclusion', 'summary', 'faqs', 'faq',
-        'frequently asked questions', 'related posts', 'related articles',
-        'more articles', 'contact us', 'about us', 'home'
-    }
-    section_labels = []
-    evidence_headings = []
-    for heading in heading_values:
-        low = heading.casefold().strip(' :')
-        if low in generic_headings:
+    content = re.sub(r'\s+', ' ', str(content or '')).strip()
+
+    # Prefer a page-target phrase that carries the main service/topic and is not just brand copy.
+    source_candidates = []
+    for value, source in (
+        [(title_clean, 'SEO title'), (topic_clean, 'Page focus keyword')]
+        + [(value, 'Existing H1') for value in current]
+        + [(value, 'Related search phrase') for value in suggestions]
+    ):
+        if not value:
             continue
-        mapped = next((label for pattern, label in heading_patterns if re.search(pattern, low)), None)
-        if not mapped:
-            if len(_onpage_h1_tokens(heading)) < 2:
-                continue
-            # Keep a useful, page-specific heading as-is when no safe category applies.
-            candidate = _onpage_h1_clean(heading)
-            if len(candidate) > 42:
-                candidate = candidate[:39].rsplit(' ', 1)[0].rstrip(' ,;:-')
-            if candidate.casefold() in generic_headings:
-                continue
-            mapped = candidate
-        if mapped.casefold() == main_topic.casefold():
-            continue
-        if mapped not in section_labels:
-            section_labels.append(mapped)
-            evidence_headings.append(heading)
-        if len(section_labels) >= 3:
-            break
+        key = value.casefold()
+        if key not in {item[0].casefold() for item in source_candidates}:
+            source_candidates.append((value, source))
 
-    # A single, already useful H1 that differs from the SEO title should not be rewritten just for variation.
-    if len(current_h1s) == 1 and not repeats_title and 3 <= len(current_h1s[0].split()) <= 18:
-        recommended = current_h1s[0]
-        reason = (
-            'The existing H1 is already a clear, reader-facing heading and is distinct from the SEO title. '
-            'It has been retained rather than changed unnecessarily.'
-        )
-        basis = 'Existing H1: ' + current_h1s[0] + (('; supporting sections: ' + ' | '.join(evidence_headings[:2])) if evidence_headings else '')
-        return {'h1': recommended, 'reason': reason, 'basis': basis, 'rewritten': False}
+    def phrase_score(item):
+        value, source = item
+        low = value.casefold()
+        tokens = _onpage_h1_tokens(value)
+        score = min(len(tokens), 10) * 2
+        if source == 'SEO title':
+            score += 5
+        elif source == 'Page focus keyword':
+            score += 3
+        elif source == 'Existing H1':
+            score += 4
+        if re.search(r'\b(best|top|leading|trusted|professional)\b', low):
+            score += 2
+        if re.search(r'\b(in|near|at)\s+[a-z][\w\s'-]*(?:,\s*[a-z][\w\s'-]*)?', low):
+            score += 5
+        if len(value.split()) < 3:
+            score -= 10
+        if len(value) > 105:
+            score -= 5
+        if re.search(r'\b(home|welcome|about us|contact us|read more|click here)\b', low):
+            score -= 15
+        return score
 
-    if section_labels:
-        if len(section_labels) >= 3:
-            detail = section_labels[0] + ', ' + section_labels[1] + ' & ' + section_labels[2]
-        elif len(section_labels) == 2:
-            detail = section_labels[0] + ' & ' + section_labels[1]
+    chosen, chosen_source = max(source_candidates, key=phrase_score) if source_candidates else ('', 'Page topic')
+    if not chosen:
+        chosen = topic_clean or title_clean or 'Page Overview'
+
+    # Pull a location tail only when the page's title/H1/focus phrase clearly supplies one.
+    # Keep the service phrase before "in/near/at" and normalize locality/city punctuation.
+    location_match = re.search(
+        r'\b(?:in|near|at)\s+([A-Z0-9][A-Za-z0-9&.\'’ -]{1,48}'
+        r'(?:,\s*[A-Z][A-Za-z0-9&.\'’ -]{1,35})?)\s*$',
+        chosen
+    )
+    if not location_match:
+        # Search other page-level headings for a better locality signal, not body paragraphs.
+        for value in [title_clean, topic_clean] + current:
+            match = re.search(
+                r'\b(?:in|near|at)\s+([A-Z0-9][A-Za-z0-9&.\'’ -]{1,48}'
+                r'(?:,\s*[A-Z][A-Za-z0-9&.\'’ -]{1,35})?)\s*$',
+                value
+            )
+            if match:
+                chosen = value
+                chosen_source = 'Page location phrase'
+                location_match = match
+                break
+
+    prefix_modifiers = {'best', 'top', 'leading', 'trusted', 'professional'}
+    local_phrase = bool(location_match)
+    if local_phrase:
+        location_text = re.sub(r'\s+', ' ', location_match.group(1)).strip(' ,.-')
+        service_text = chosen[:location_match.start()].strip(' ,:-')
+        # If title uses "Best X" keep the modifier; never add unsupported superlatives.
+        modifier_match = re.match(r'^(best|top|leading|trusted|professional)\s+(.+)$', service_text, flags=re.I)
+        if modifier_match:
+            modifier = modifier_match.group(1).title()
+            service_text = modifier_match.group(2).strip()
+            recommended = f'{modifier} {service_text} in {location_text}'
         else:
-            detail = section_labels[0]
-        recommended = main_topic + ': ' + detail
+            recommended = f'{service_text} in {location_text}'
+        pattern = 'Main service/topic + locality + city'
     else:
-        context_text = ' '.join([title, topic, ' '.join(heading_values[:6])]).casefold()
-        if re.search(r'\b(job|jobs|career|hiring|recruitment|vacanc|internship|associate|engineer)\b', context_text):
-            suffix = 'Role and Recruitment Details'
-        elif re.search(r'\b(course|training|certification|admission|university|college)\b', context_text):
-            suffix = 'Course and Admission Details'
-        elif re.search(r'\b(rule|rules|guideline|notification|scheme|policy|regulation)\b', context_text):
-            suffix = 'Key Rules and Important Details'
-        elif re.search(r'\b(how to|guide|tutorial|steps|process)\b', context_text):
-            suffix = 'Steps and Practical Guidance'
-        else:
-            suffix = 'What You Need to Know'
-        recommended = main_topic + ': ' + suffix
+        recommended = chosen
+        pattern = 'Main topic / target keyword'
 
-    if len(recommended) > 118:
-        # Keep the keyword-led topic intact where possible and shorten supporting detail first.
-        if section_labels:
-            recommended = main_topic + ': ' + section_labels[0]
-        if len(recommended) > 118:
-            allowed = max(20, 115 - len(recommended.split(':', 1)[-1]) - 2)
-            short_topic = main_topic[:allowed].rsplit(' ', 1)[0].rstrip(' ,;:-')
-            recommended = short_topic + ': ' + recommended.split(':', 1)[-1].strip()
-    recommended = re.sub(r'\s+', ' ', recommended).strip(' :;,-')
+    # Normalize sentence case without changing acronyms or brand styling more than necessary.
+    recommended = re.sub(r'\s+', ' ', recommended).strip(' .,:;|-')
+    if len(recommended) > 100:
+        recommended = recommended[:97].rsplit(' ', 1)[0].rstrip(' ,;:-')
+    if recommended and recommended[-1] in '.!?':
+        recommended = recommended[:-1].rstrip()
 
-    if not current_h1s:
-        reason = (
-            'No H1 was detected. This recommendation creates one visible main heading from the page topic '
-            'and the section headings found in the page HTML.'
-        )
-    elif len(current_h1s) > 1:
-        reason = (
-            f'{len(current_h1s)} H1 headings were detected. Use one clear primary heading; this version '
-            'consolidates the main topic and the most relevant sections.'
-        )
-    elif repeats_title:
-        reason = (
-            'The current H1 repeats the SEO title. This version keeps the same main topic but rewrites it '
-            'as a reader-facing heading, adding only supporting topics found in the page headings.'
-        )
+    # Preserve an existing H1 only when it already expresses the target phrase cleanly.
+    good_existing = (
+        len(current) == 1
+        and 3 <= len(current[0].split()) <= 14
+        and len(_onpage_h1_tokens(current[0]).intersection(_onpage_h1_tokens(recommended)))
+            >= max(2, min(5, len(_onpage_h1_tokens(recommended))))
+        and current[0].casefold() == recommended.casefold()
+    )
+    if good_existing:
+        recommended = current[0]
+        reason = 'The existing H1 already matches the primary page topic and location naturally, so it has been retained.'
+        rewritten = False
+    elif not current:
+        reason = 'No H1 was detected. This is a new, concise H1 built from the page’s main keyword and location signals.'
+        rewritten = True
+    elif len(current) > 1:
+        reason = f'{len(current)} H1 headings were detected. Use one main H1 focused on the primary keyword and location.'
+        rewritten = True
     else:
-        reason = (
-            'The H1 was refined from the page topic and its observed section headings to make the visible '
-            'page heading clearer and more descriptive.'
-        )
+        reason = 'The previous H1 did not express the main target phrase clearly. This version uses the main keyword and location without adding section headings.'
+        rewritten = True
 
-    basis_parts = ['Main topic: ' + main_topic]
-    if evidence_headings:
-        basis_parts.append('Page sections used: ' + ' | '.join(evidence_headings))
-    else:
-        basis_parts.append('No specific supporting H2/H3 topic was available; no extra page facts were added.')
+    evidence = []
+    if title_clean:
+        evidence.append('SEO title: ' + title_clean)
+    if current:
+        evidence.append('Existing H1: ' + ' | '.join(current[:3]))
+    if local_phrase:
+        evidence.append('Detected local phrase: ' + location_match.group(0).strip())
+    if suggestions:
+        evidence.append('Related search suggestion checked: ' + suggestions[0])
+    if not evidence:
+        evidence.append('Built from the detected page topic.')
     return {
         'h1': recommended,
         'reason': reason,
-        'basis': '; '.join(basis_parts),
-        'rewritten': True
+        'basis': ' | '.join(evidence),
+        'pattern': pattern,
+        'rewritten': rewritten
     }
 
 
@@ -1209,12 +1188,15 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
             context.get('h1') or page.get('h1') or [],
             context.get('h2') or page.get('h2') or [],
             context.get('h3') or [],
-            draft.get('focus_keyword') or page.get('title') or ''
+            draft.get('focus_keyword') or page.get('title') or '',
+            content=context.get('content_excerpt') or '',
+            keyword_suggestions=research.get('suggestions') or []
         )
         recommended = draft.setdefault('recommended', {})
         recommended['h1'] = h1_result['h1']
         recommended['h1_reason'] = h1_result['reason']
         recommended['h1_basis'] = h1_result['basis']
+        recommended['h1_pattern'] = h1_result['pattern']
         recommended['h1_rewritten'] = h1_result['rewritten']
         return page
 
