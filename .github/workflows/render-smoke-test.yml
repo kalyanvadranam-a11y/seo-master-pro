@@ -76,6 +76,15 @@ jobs:
           echo "Website audit response: $(head -c 1600 /tmp/website-audit.json 2>/dev/null)"
 
           echo ""
+          echo "---- Actual backlink referring-domain lookup ----"
+          BACKLINK_CODE=$(curl -L -sS --max-time 60 -G -o /tmp/backlink-finder.json -w "%{http_code}" \
+            --data-urlencode "url=https://example.com" --data-urlencode "mode=existing" --data-urlencode "limit=25" \
+            "$BASE/api/backlink-finder" 2>/tmp/backlink-finder.err)
+          BACKLINK_OK=$(python -c 'import json; d=json.load(open("/tmp/backlink-finder.json")); rows=d.get("referring_domains"); ok=d.get("ok") is True and d.get("mode")=="existing" and d.get("target_domain")=="example.com" and d.get("provider")=="OpenPageScore / Common Crawl" and isinstance(rows,list) and isinstance(d.get("total_referring_domains"),int) and d.get("page_level_urls_available") is False and all(isinstance(x,dict) and isinstance(x.get("domain"),str) and x.get("domain") for x in rows); print(1 if ok else 0)' 2>/dev/null || echo 0)
+          echo "Backlink Finder existing mode: HTTP $BACKLINK_CODE; response schema: $BACKLINK_OK"
+          echo "Backlink Finder response: $(head -c 1400 /tmp/backlink-finder.json 2>/dev/null)"
+
+          echo ""
           echo "---- Backlink audit upload check ----"
           cat > /tmp/backlink-audit-sample.csv <<'CSV'
           Source URL,Target URL,Anchor text,Spam Score,Page Views,Approval Status,Link Type,DA,DR
@@ -171,6 +180,10 @@ jobs:
           fi
           if [ "$AUDIT_CODE" != "200" ] || [ "$AUDIT_OK" -ne 1 ]; then
             echo "ERROR: Website SEO audit returned an invalid normalized score response."
+            exit 1
+          fi
+          if [ "$BACKLINK_CODE" != "200" ] || [ "$BACKLINK_OK" -ne 1 ]; then
+            echo "ERROR: Backlink Finder did not return a valid actual referring-domain response."
             exit 1
           fi
           if [ "$SEARCH_OK" -ne 1 ]; then
