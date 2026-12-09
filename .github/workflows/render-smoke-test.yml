@@ -105,6 +105,14 @@ jobs:
           echo "Backlink audit response: $(head -c 1200 /tmp/backlink-audit.json 2>/dev/null)"
 
           echo ""
+          echo "---- Sitewide On-Page SEO Writer ----"
+          ONPAGE_CODE=$(curl -L -sS --max-time 100 -G -o /tmp/onpage-writer.json -w "%{http_code}" \
+            --data-urlencode "url=https://example.com" --data-urlencode "max_pages=1" \
+            "$BASE/api/onpage-seo-writer" 2>/tmp/onpage-writer.err)
+          ONPAGE_OK=$(python -c 'import json; d=json.load(open("/tmp/onpage-writer.json")); s=d.get("summary") or {}; p=d.get("pages") or []; draft=(p[0].get("draft") or {}) if p else {}; rec=draft.get("recommended") or {}; ok=d.get("ok") is True and s.get("pages_analyzed",0)>=1 and len(p)>=1 and bool(rec.get("title")) and bool(rec.get("meta_description")) and bool(rec.get("h1")) and bool(rec.get("intro_paragraph")) and isinstance(d.get("failed_pages"),list); print(1 if ok else 0)' 2>/dev/null || echo 0)
+          echo "On-Page SEO Writer: HTTP $ONPAGE_CODE; page crawl and draft fields: $ONPAGE_OK"
+          echo "On-Page SEO Writer response: $(head -c 1300 /tmp/onpage-writer.json 2>/dev/null)"
+          echo ""
           echo "---- Side-by-side competitor SEO comparison ----"
           COMPARE_CODE=$(curl -L -sS --max-time 150 -G -o /tmp/competitor-compare.json -w "%{http_code}" \
             --data-urlencode "url=https://example.com" \
