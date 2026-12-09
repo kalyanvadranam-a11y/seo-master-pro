@@ -735,7 +735,7 @@ def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content=
             score += 4
         if re.search(r'\b(best|top|leading|trusted|professional)\b', low):
             score += 2
-        if re.search(r'\b(in|near|at)\s+[a-z][\w\s'-]*(?:,\s*[a-z][\w\s'-]*)?', low):
+        if re.search(r"\b(in|near|at)\s+[a-z][\w\s'-]*(?:,\s*[a-z][\w\s'-]*)?", low):
             score += 5
         if len(value.split()) < 3:
             score -= 10
