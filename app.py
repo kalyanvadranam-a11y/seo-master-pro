@@ -2940,10 +2940,14 @@ def _check_link_prospect_search_limit(request):
 
 
 _DIRECT_BACKLINK_CATEGORIES = {
-    'all': ('Relevant link opportunities', '("guest post" OR "resource page" OR "business directory" OR "partner directory")'),
+    'all': ('All backlink submission opportunities', '("PDF submission" OR "image submission" OR "social bookmarking" OR "business directory" OR "article submission" OR "write for us" OR "resource page")'),
+    'pdf': ('PDF and document sharing platforms', '("PDF submission site" OR "submit PDF" OR "upload PDF" OR "document sharing site" OR "share documents online")'),
+    'image': ('Image and infographic submission platforms', '("image submission site" OR "submit an image" OR "photo sharing site" OR "infographic submission" OR "submit infographic")'),
+    'bookmark': ('Social bookmarking platforms', '("social bookmarking site" OR "submit a bookmark" OR "share a link" OR "save website")'),
+    'directory': ('Business and website directories', '("submit website to directory" OR "business directory submit listing" OR "add business listing" OR "free website directory")'),
+    'article': ('Article submission and publishing platforms', '("article submission site" OR "submit an article" OR "article directory" OR "publish an article" OR "contribute an article")'),
     'guest': ('Guest articles and editorial contributions', '("write for us" OR "guest post" OR "submit an article" OR "contributor guidelines")'),
     'resource': ('Resource pages', '("recommended resources" OR "useful links" OR "resource page")'),
-    'directory': ('Business and industry directories', '("business directory" OR "submit a listing" OR "add your company")'),
     'profile': ('Professional and member profiles', '("professional profile" OR "member directory" OR "organization directory")'),
     'community': ('Relevant communities and forums', '("industry community" OR "professional forum" OR "community resources")'),
     'association': ('Industry associations', '("industry association" OR "professional association" OR "member directory")'),
@@ -3217,8 +3221,12 @@ def direct_backlink_prospects(url: str, category: str, country: str,
     if not detected_topic:
         detected_topic = _backlink_topic_from_url(website_url, target_domain)
     opportunity_type, search_operators = _DIRECT_BACKLINK_CATEGORIES[category]
+    # Avoid quoting a long title/description as one exact phrase: keep a concise,
+    # topic-relevant seed so the submission-site searches can return candidates.
+    topic_tokens = re.findall(r'[A-Za-z0-9][A-Za-z0-9+.#-]*', detected_topic)
+    topic_query = ' '.join(topic_tokens[:6]) or target_domain.replace('.', ' ')
     market = '' if country == 'Any' else country
-    keyword = ('"' + detected_topic + '" ' + search_operators + ' ' + market).strip()[:700]
+    keyword = (topic_query + ' ' + search_operators + ' ' + market + ' -site:' + target_domain).strip()[:700]
     organic_items, provider, provider_note = _search_organic_web(keyword, country, 10)
     prospects, seen_domains = [], set()
     for item in organic_items:
@@ -3245,11 +3253,14 @@ def direct_backlink_prospects(url: str, category: str, country: str,
         'ok': True, 'target_website': website_url, 'target_domain': target_domain,
         'topic_detected': detected_topic, 'category': category,
         'backlink_type': opportunity_type, 'country': country, 'query': keyword,
+        'google_search_url': 'https://www.google.com/search?q=' + quote(keyword, safe=''),
+        'google_images_url': ('https://www.google.com/search?tbm=isch&q=' + quote(keyword, safe='')) if category == 'image' else None,
         'provider': provider,
+        'google_api_configured': bool((os.environ.get('SERPAPI_API_KEY') or '').strip()),
         'provider_cost_usd': 0.0 if provider.startswith(('DuckDuckGo', 'Bing public RSS')) else None,
         'provider_cost_note': provider_note,
         'results_count': len(prospects), 'results': prospects,
-        'notice': 'These are websites discovered in public web search. They are potential places to review, not confirmed backlink opportunities or published backlinks. Check each site’s rules and relevance before submitting or contacting it.'
+        'notice': 'These are websites discovered in public web search. They are potential submission platforms, not confirmed backlink placements or published backlinks. Check whether each site accepts your content type, permits an external link, and is relevant before submitting. Google links open the same search query directly in Google.'
     }
 
 
