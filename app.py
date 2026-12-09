@@ -980,14 +980,52 @@ def _keyword_token_roots(token):
         roots.add(token[:-2])
     return roots
 
-def _keyword_token_matches(seed_token, candidate_tokens):
+def _keyword_typo_distance_one(left, right):
+    """Allow one clear typo, including an adjacent transposition, in long seed words."""
+    left=str(left or '').lower()
+    right=str(right or '').lower()
+    if left == right or min(len(left),len(right)) < 6 or abs(len(left)-len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        mismatch=[i for i,(a,b) in enumerate(zip(left,right)) if a != b]
+        if len(mismatch) == 1:
+            return True
+        if len(mismatch) == 2:
+            i,j=mismatch
+            return j == i+1 and left[i] == right[j] and left[j] == right[i]
+        return False
+    short,long=(left,right) if len(left)<len(right) else (right,left)
+    i=j=0
+    edits=0
+    while i<len(short) and j<len(long):
+        if short[i] == long[j]:
+            i+=1
+            j+=1
+        else:
+            edits+=1
+            j+=1
+            if edits>1:
+                return False
+    return True
+
+
+def _keyword_token_match(seed_token, candidate_tokens):
     seed_roots=_keyword_token_roots(seed_token)
-    return any(seed_roots.intersection(_keyword_token_roots(token))
-               for token in candidate_tokens)
+    for token in candidate_tokens:
+        if seed_roots.intersection(_keyword_token_roots(token)):
+            return True, None
+    for token in candidate_tokens:
+        if _keyword_typo_distance_one(seed_token, token):
+            return True, token
+    return False, None
+
+
+def _keyword_token_matches(seed_token, candidate_tokens):
+    return _keyword_token_match(seed_token, candidate_tokens)
 
 @app.get('/api/keywords')
 def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int=0):
-    q=re.sub(r'\\s+', ' ', str(q or '')).strip()
+    q=re.sub(r'\s+', ' ', str(q or '')).strip()
     if len(q)<2:
         raise HTTPException(400,'Enter at least 2 characters.')
     limit=max(1,min(limit,150))
@@ -1031,24 +1069,37 @@ def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int
 
     collected=[]
     seen=set()
+    typo_corrections={}
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         for suggestions in pool.map(suggest,queries):
             for candidate in suggestions:
-                key=re.sub(r'\\s+',' ',candidate).strip()
+                key=re.sub(r'\s+',' ',candidate).strip()
                 folded=key.casefold()
                 if not key or folded==q.casefold() or folded in seen:
                     continue
                 candidate_tokens=_keyword_core_tokens(key)
-                if not all(_keyword_token_matches(token,candidate_tokens) for token in seed_tokens):
+                matches=[_keyword_token_match(token,candidate_tokens) for token in seed_tokens]
+                if not all(match[0] for match in matches):
                     continue
                 if len(key)>120 or len(candidate_tokens)<len(seed_tokens):
                     continue
+                for seed_token,match in zip(seed_tokens,matches):
+                    if match[1] and seed_token not in typo_corrections:
+                        typo_corrections[seed_token]=match[1]
                 seen.add(folded)
                 collected.append(key)
                 if len(collected)>=limit:
                     break
             if len(collected)>=limit:
                 break
+
+    corrected_query=re.sub(
+        r'[A-Za-z0-9]+',
+        lambda match: typo_corrections.get(match.group(0).lower(),match.group(0)),
+        q
+    )
+    if corrected_query.casefold()==q.casefold():
+        corrected_query=None
 
     rows=[]
     for candidate in collected:
@@ -1066,7 +1117,8 @@ def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int
         })
 
     return {
-        'query':q,'country':country,'language':language,'batch':batch,
+        'query':q,'corrected_query':corrected_query,
+        'country':country,'language':language,'batch':batch,
         'probe_count':len(queries),'count':len(rows),'keywords':rows,
         'notice':(
             'Suggestions are filtered to keep the main words from your search phrase. '
