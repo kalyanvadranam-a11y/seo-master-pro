@@ -392,7 +392,13 @@ def _onpage_scoped_url(value, root_host):
 
 def _onpage_is_html_candidate(url):
     path = urlparse(str(url or '')).path.lower()
-    return not re.search(r'\\.(?:pdf|jpg|jpeg|png|gif|webp|svg|ico|css|js|xml|txt|zip|gz|mp3|mp4|webm|docx?|xlsx?|pptx?|woff2?|ttf)(?:$|/)', path)
+    last_segment = path.rsplit('/', 1)[-1]
+    extension = last_segment.rsplit('.', 1)[-1] if '.' in last_segment else ''
+    return extension not in {
+        'pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico', 'css', 'js',
+        'xml', 'txt', 'zip', 'gz', 'mp3', 'mp4', 'webm', 'doc', 'docx',
+        'xls', 'xlsx', 'ppt', 'pptx', 'woff', 'woff2', 'ttf'
+    }
 
 
 def _onpage_sitemap_discovery(start_url, root_host):
