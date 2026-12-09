@@ -382,11 +382,17 @@ def _onpage_scoped_url(value, root_host):
         # Keep the crawl focused on stable, indexable page URLs.
         if parsed.query:
             return None
-        validate_public_host(parsed.hostname)
+        # The requested host was DNS-validated before crawling; this host check avoids
+        # repeating DNS lookups for every URL found in a large sitemap.
         path = parsed.path or '/'
         return parsed._replace(path=path, query='', fragment='').geturl()
     except Exception:
         return None
+
+
+def _onpage_is_html_candidate(url):
+    path = urlparse(str(url or '')).path.lower()
+    return not re.search(r'\\.(?:pdf|jpg|jpeg|png|gif|webp|svg|ico|css|js|xml|txt|zip|gz|mp3|mp4|webm|docx?|xlsx?|pptx?|woff2?|ttf)(?:$|/)', path)
 
 
 def _onpage_sitemap_discovery(start_url, root_host):
@@ -444,10 +450,10 @@ def _onpage_sitemap_discovery(start_url, root_host):
         else:
             for location in locations:
                 scoped = _onpage_scoped_url(location, root_host)
-                if scoped and scoped not in page_seen:
+                if scoped and _onpage_is_html_candidate(scoped) and scoped not in page_seen:
                     page_seen.add(scoped)
                     page_urls.append(scoped)
-                    if len(page_urls) >= 20000:
+                    if len(page_urls) >= 5000:
                         break
     return page_urls, checked, robots.get('status')
 
@@ -631,16 +637,19 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
             batch = queued[:batch_size]
             del queued[:batch_size]
             results = list(pool.map(_onpage_fetch_one, batch))
-            for item in results:
-                fetched_urls.add(item['url'])
+            for requested_url, item in zip(batch, results):
                 if not item.get('ok'):
                     failed_pages.append({'url': item['url'], 'error': item.get('error')})
                     continue
+                final_page_url = item['url']
+                if final_page_url in fetched_urls:
+                    continue
+                fetched_urls.add(final_page_url)
                 report = item['report']
-                draft = _onpage_seo_draft(item['url'], report)
+                draft = _onpage_seo_draft(final_page_url, report)
                 pages.append({
-                    'url': item['url'],
-                    'source': sources.get(batch[results.index(item)] if item in results else item['url'], 'Internal link'),
+                    'url': final_page_url,
+                    'source': sources.get(requested_url, 'Internal link'),
                     'status': report.get('status'),
                     'score': report.get('score'),
                     'title': report.get('title') or '',
@@ -654,7 +663,7 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
                 })
                 for linked in report.get('internal_urls') or []:
                     scoped = _onpage_scoped_url(linked, root_host)
-                    if scoped and scoped not in seen and len(seen) < max_discovered:
+                    if scoped and _onpage_is_html_candidate(scoped) and scoped not in seen and len(seen) < max_discovered:
                         seen.add(scoped)
                         queued.append(scoped)
                         sources[scoped] = 'Internal link'
