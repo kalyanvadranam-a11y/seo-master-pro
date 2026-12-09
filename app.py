@@ -761,10 +761,12 @@ def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic):
     evidence_headings = []
     for heading in heading_values:
         low = heading.casefold().strip(' :')
-        if low in generic_headings or len(_onpage_h1_tokens(heading)) < 2:
+        if low in generic_headings:
             continue
         mapped = next((label for pattern, label in heading_patterns if re.search(pattern, low)), None)
         if not mapped:
+            if len(_onpage_h1_tokens(heading)) < 2:
+                continue
             # Keep a useful, page-specific heading as-is when no safe category applies.
             candidate = _onpage_h1_clean(heading)
             if len(candidate) > 42:
