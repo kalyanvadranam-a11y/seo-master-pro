@@ -77,7 +77,13 @@ jobs:
           assert normalized[1]["last_seen"] == "2026-10"
           wrapped_export = {"data": {"items": [{"domain": "source-three.example"}]}}
           assert app._normalize_openpagescore_link_rows(wrapped_export)[0]["domain"] == "source-three.example"
-          print("Backlink graph parsing and export normalization checks passed")
+          assert {"pdf", "image", "bookmark", "directory", "article"}.issubset(app._DIRECT_BACKLINK_CATEGORIES)
+          assert "PDF" in app._DIRECT_BACKLINK_CATEGORIES["pdf"][0]
+          assert "image" in app._DIRECT_BACKLINK_CATEGORIES["image"][0].lower()
+          assert "bookmark" in app._DIRECT_BACKLINK_CATEGORIES["bookmark"][0].lower()
+          assert "directory" in app._DIRECT_BACKLINK_CATEGORIES["directory"][0].lower()
+          assert "article" in app._DIRECT_BACKLINK_CATEGORIES["article"][0].lower()
+          print("Backlink graph parsing, export normalization and submission categories checks passed")
           PY
       - name: Validate keyword typo matching
         run: |
