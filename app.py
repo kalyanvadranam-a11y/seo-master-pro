@@ -92,6 +92,7 @@ class PageParser(HTMLParser):
                 self.images_missing_alt += 1
             elif not str(a.get('alt') or '').strip():
                 # Empty alt is valid for intentionally decorative images.
+                self.images_empty_alt += 1
 
         if tag == 'a' and a.get('href'):
             self.link_hrefs.append(str(a['href']).strip())
