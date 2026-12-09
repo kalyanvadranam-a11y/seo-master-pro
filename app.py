@@ -488,6 +488,182 @@ def _onpage_fetch_one(url):
         return {'ok': False, 'url': url, 'error': message}
 
 
+
+_ONPAGE_KEYWORD_STOPWORDS = {
+    'the', 'and', 'for', 'with', 'from', 'this', 'that', 'there', 'their', 'your',
+    'you', 'are', 'was', 'were', 'has', 'have', 'had', 'not', 'but', 'can', 'will',
+    'would', 'could', 'should', 'about', 'into', 'onto', 'than', 'then', 'when',
+    'where', 'what', 'which', 'who', 'why', 'all', 'any', 'our', 'out', 'its',
+    'they', 'them', 'his', 'her', 'she', 'him', 'been', 'being', 'also', 'more',
+    'most', 'some', 'such', 'only', 'other', 'these', 'those', 'here', 'each',
+    'per', 'via', 'www', 'http', 'https', 'com', 'home', 'page', 'site',
+    'official', 'latest', 'read', 'click', 'after', 'before', 'over', 'under',
+    'between', 'through', 'using', 'used', 'use', 'get', 'make', 'like'
+}
+
+
+def _onpage_keyword_tokens(value):
+    return [
+        token for token in re.findall(r'[^\W_]{2,}', str(value or '').lower(), flags=re.UNICODE)
+        if token not in _ONPAGE_KEYWORD_STOPWORDS and not token.isdigit()
+    ]
+
+
+def _onpage_keyword_intent(value):
+    low = str(value or '').casefold()
+    if re.search(r'\b(near me|in [a-z ]+|local|city|location)\b', low):
+        return 'Local'
+    if re.search(r'\b(price|pricing|cost|best|top|review|reviews|compare|comparison|vs|alternative|features)\b', low):
+        return 'Commercial'
+    if re.search(r'\b(buy|book|apply|application|register|registration|download|order|hire|service|jobs|job|salary|course)\b', low):
+        return 'Transactional'
+    if re.search(r'\b(what is|how to|how does|why|guide|meaning|benefits|examples|tips|requirements)\b', low):
+        return 'Informational'
+    return 'Informational / review'
+
+
+def _onpage_keyword_group(value):
+    low = str(value or '').casefold()
+    if re.search(r'\b(near me|in [a-z ]+|local)\b', low):
+        return 'Local'
+    if re.search(r'\b(price|pricing|cost|best|top|review|reviews|compare|comparison|vs|alternative|features)\b', low):
+        return 'Commercial'
+    if re.search(r'\b(buy|book|apply|application|register|registration|download|order|hire|service|jobs|job|salary|course)\b', low):
+        return 'Transactional'
+    if re.search(r'\b(what is|how to|how does|why|guide|meaning|benefits|examples|tips|requirements)\b', low):
+        return 'Question / informational'
+    return 'Related phrase'
+
+
+def _onpage_keyword_research(topic, title, headings, content, country='in', language='en'):
+    """Fetch localized autocomplete ideas and rank them against the actual page topic."""
+    topic = re.sub(r'\s+', ' ', str(topic or '')).strip()
+    if len(topic) < 2:
+        return {'country': country, 'language': language, 'provider': 'Google autocomplete',
+                'suggestions': [], 'notice': 'A clear page topic was not detected.'}
+    country = re.sub(r'[^a-z]', '', str(country or 'in').lower())[:2] or 'in'
+    language = re.sub(r'[^a-z-]', '', str(language or 'en').lower())[:8] or 'en'
+    heading_values = [re.sub(r'\s+', ' ', str(item or '')).strip() for item in (headings or [])]
+    heading_values = [item for item in heading_values if len(item) >= 3][:8]
+    title = re.sub(r'\s+', ' ', str(title or '')).strip()
+    content = re.sub(r'\s+', ' ', str(content or '')).strip()
+    topic_tokens = set(_onpage_keyword_tokens(topic))
+    context_tokens = set(_onpage_keyword_tokens(' '.join([title] + heading_values + [content[:1800]])))
+    if not topic_tokens:
+        topic_tokens = set(list(context_tokens)[:5])
+
+    intent_text = ' '.join([topic, title, ' '.join(heading_values), content[:900]]).casefold()
+    if re.search(r'\b(job|jobs|career|careers|salary|recruitment|vacancy|vacancies)\b', intent_text):
+        modifier = 'salary'
+    elif re.search(r'\b(service|services|agency|company|consultant|repair|install)\b', intent_text):
+        modifier = 'cost'
+    elif re.search(r'\b(product|phone|laptop|software|tool|tools|app|apps|review)\b', intent_text):
+        modifier = 'price'
+    elif re.search(r'\b(course|training|learn|tutorial|education|certification)\b', intent_text):
+        modifier = 'requirements'
+    else:
+        modifier = 'benefits'
+
+    country_names = {
+        'in': 'India', 'us': 'United States', 'gb': 'United Kingdom',
+        'ca': 'Canada', 'au': 'Australia', 'de': 'Germany',
+        'sg': 'Singapore', 'ae': 'United Arab Emirates'
+    }
+    region = country_names.get(country, country.upper())
+    probes = [topic, topic + ' how to', topic + ' best', topic + ' ' + modifier, topic + ' in ' + region]
+    if heading_values and heading_values[0].casefold() != topic.casefold():
+        probes.append(heading_values[0])
+    probes = list(dict.fromkeys(probe[:120] for probe in probes if len(probe.strip()) >= 2))[:6]
+
+    def suggest(term):
+        try:
+            endpoint = (
+                'https://suggestqueries.google.com/complete/search?client=firefox'
+                '&hl=' + quote(language) + '&gl=' + quote(country) + '&q=' + quote(term)
+            )
+            req = Request(endpoint, headers={
+                'User-Agent': 'Mozilla/5.0 (compatible; SEOMasterPro/1.0)',
+                'Accept': 'application/json'
+            })
+            with urlopen(req, timeout=3.5) as response:
+                payload = json.loads(response.read(256000).decode('utf-8', 'replace'))
+            values = payload[1] if isinstance(payload, list) and len(payload) > 1 and isinstance(payload[1], list) else []
+            return [re.sub(r'\s+', ' ', str(value)).strip() for value in values if str(value).strip()]
+        except Exception:
+            return []
+
+    raw_candidates = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(probes) or 1)) as pool:
+        for probe, values in zip(probes, pool.map(suggest, probes)):
+            for candidate in values:
+                raw_candidates.append((candidate, 'Google autocomplete', probe))
+
+    suggestions_by_key = {}
+    for candidate, source, probe in raw_candidates:
+        key = candidate.casefold().strip()
+        if not key or key == topic.casefold() or len(candidate) > 120:
+            continue
+        candidate_tokens = set(_onpage_keyword_tokens(candidate))
+        if not candidate_tokens:
+            continue
+        topic_overlap = len(candidate_tokens.intersection(topic_tokens))
+        context_overlap = len(candidate_tokens.intersection(context_tokens))
+        if topic_overlap == 0 and context_overlap < 2:
+            continue
+        topic_ratio = topic_overlap / max(1, len(topic_tokens))
+        context_ratio = context_overlap / max(1, min(8, len(context_tokens)))
+        relevance = round(min(100, 58 + topic_ratio * 28 + context_ratio * 14))
+        if len(candidate.split()) >= 3:
+            relevance = min(100, relevance + 4)
+        suggestions_by_key[key] = {
+            'keyword': candidate,
+            'intent': _onpage_keyword_intent(candidate),
+            'group': _onpage_keyword_group(candidate),
+            'source': source,
+            'relevance': relevance,
+            'relevance_label': 'High' if relevance >= 82 else ('Good' if relevance >= 70 else 'Related'),
+            'matched_topic_terms': sorted(candidate_tokens.intersection(topic_tokens))[:8],
+            'probe': probe,
+            'volume': None,
+            'difficulty': None,
+            'metrics_note': 'Search volume and difficulty are not provided by autocomplete.'
+        }
+
+    # Retain phrases already used as page headings, labelled separately from live suggestions.
+    for heading in heading_values:
+        h_tokens = set(_onpage_keyword_tokens(heading))
+        if len(h_tokens) < 2 or not h_tokens.intersection(topic_tokens):
+            continue
+        key = heading.casefold()
+        if key == topic.casefold() or key in suggestions_by_key:
+            continue
+        suggestions_by_key[key] = {
+            'keyword': heading, 'intent': _onpage_keyword_intent(heading),
+            'group': 'Page heading', 'source': 'Existing page heading',
+            'relevance': 78, 'relevance_label': 'Good',
+            'matched_topic_terms': sorted(h_tokens.intersection(topic_tokens))[:8],
+            'probe': '', 'volume': None, 'difficulty': None,
+            'metrics_note': 'Existing page heading; not external search-volume data.'
+        }
+
+    rows = list(suggestions_by_key.values())
+    rows.sort(key=lambda item: (
+        item['source'] != 'Google autocomplete', -item['relevance'],
+        len(item['keyword'].split()), item['keyword'].casefold()
+    ))
+    return {
+        'country': country, 'language': language,
+        'provider': 'Google autocomplete + existing page headings',
+        'suggestions': rows[:30],
+        'google_suggestions_count': sum(1 for item in rows if item['source'] == 'Google autocomplete'),
+        'notice': (
+            'Keyword ideas are localized autocomplete suggestions filtered against this page title, headings and content. '
+            'Relevance is a text-match estimate, not search volume or ranking difficulty. Search volume and SEO difficulty '
+            'require a separate metrics provider.'
+        )
+    }
+
+
 def _onpage_seo_draft(url, report):
     """Create a page-specific SEO pack using only signals observed in the fetched page."""
     parsed = urlparse(url)
@@ -721,7 +897,7 @@ _ONPAGE_WRITER_PER_IP_PER_HOUR = 6
 
 
 @app.get('/api/onpage-seo-writer')
-def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
+def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, country: str = 'in', language: str = 'en'):
     """Discover same-host pages and create editable on-page SEO drafts for each."""
     if max_pages < 1 or max_pages > 100:
         raise HTTPException(400, 'Choose a page limit from 1 to 100.')
@@ -739,6 +915,8 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     root_host = parsed.hostname.lower().removeprefix('www.')
+    country = re.sub(r'[^a-z]', '', str(country or 'in').lower())[:2] or 'in'
+    language = re.sub(r'[^a-z-]', '', str(language or 'en').lower())[:8] or 'en'
     start_url = parsed._replace(fragment='', query='').geturl()
     origin = f'{parsed.scheme}://{parsed.netloc}'
     now = datetime.now(timezone.utc).timestamp()
@@ -799,6 +977,11 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
                     'internal_urls': report.get('internal_urls') or [],
                     'canonical': report.get('canonical') or '',
                     'schema_types': report.get('schema_types') or [],
+                    '_keyword_context': {
+                        'title': report.get('title') or '',
+                        'headings': (report.get('h2') or [])[:8] + (report.get('h3') or [])[:5],
+                        'content_excerpt': report.get('content_excerpt') or ''
+                    },
                     'draft': draft
                 })
                 for linked in report.get('internal_urls') or []:
@@ -807,10 +990,31 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
                         seen.add(scoped)
                         queued.append(scoped)
                         sources[scoped] = 'Internal link'
+    # Fetch richer keyword ideas for each analyzed page without slowing the page-fetch loop.
+    def enrich_page_keywords(page):
+        context = page.pop('_keyword_context', {})
+        draft = page.get('draft') or {}
+        research = _onpage_keyword_research(
+            draft.get('focus_keyword') or page.get('title') or page.get('url'),
+            context.get('title') or page.get('title') or '',
+            context.get('headings') or page.get('h2') or [],
+            context.get('content_excerpt') or '',
+            country=country,
+            language=language
+        )
+        draft['keyword_research'] = research
+        researched = [item['keyword'] for item in research.get('suggestions') or []]
+        existing = [item for item in draft.get('secondary_keywords') or [] if item]
+        draft['secondary_keywords'] = list(dict.fromkeys(researched + existing))[:30]
+        return page
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as keyword_pool:
+        pages = list(keyword_pool.map(enrich_page_keywords, pages))
+
     # Suggest contextual links to other analyzed pages with overlapping page-topic terms.
     def topic_terms(value):
         return {
-            word for word in re.findall(r'[^W_]{3,}', str(value or '').lower(), flags=re.UNICODE)
+            word for word in re.findall(r'[^\W_]{3,}', str(value or '').lower(), flags=re.UNICODE)
             if word not in {'the', 'and', 'for', 'with', 'from', 'this', 'that', 'your', 'our', 'about', 'how', 'what', 'why', 'page', 'home', 'latest'}
         }
     for page in pages:
@@ -855,6 +1059,7 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
         'ok': True,
         'site': origin,
         'root_host': root_host,
+        'keyword_target': {'country': country, 'language': language},
         'summary': {
             'pages_analyzed': len(pages),
             'pages_discovered': discovered_count,
@@ -866,7 +1071,8 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
             'pages_missing_alt': sum(1 for item in pages if int(item.get('images_missing_alt') or 0) > 0),
             'duplicate_titles': sum(1 for count in title_counts.values() if count > 1),
             'duplicate_descriptions': sum(1 for count in description_counts.values() if count > 1),
-            'average_seo_score': round(sum(float(item.get('score') or 0) for item in pages) / len(pages), 1) if pages else 0
+            'average_seo_score': round(sum(float(item.get('score') or 0) for item in pages) / len(pages), 1) if pages else 0,
+            'google_keyword_suggestions': sum(len((item.get('draft', {}).get('keyword_research') or {}).get('suggestions') or []) for item in pages)
         },
         'crawl': {
             'page_limit': max_pages,
