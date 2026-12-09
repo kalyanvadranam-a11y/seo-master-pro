@@ -68,6 +68,14 @@ jobs:
           echo "Keyword next-batch response: $(head -c 900 /tmp/keywords-next.json 2>/dev/null)"
 
           echo ""
+          echo "---- Website audit score check ----"
+          AUDIT_CODE=$(curl -L -sS --max-time 75 -G -o /tmp/website-audit.json -w "%{http_code}" \
+            --data-urlencode "url=https://example.com" "$BASE/api/audit" 2>/tmp/audit.err)
+          AUDIT_OK=$(python -c 'import json; d=json.load(open("/tmp/website-audit.json")); earned=d.get("score_earned"); available=d.get("score_available"); checks=d.get("checks") or []; ok=(isinstance(d.get("score"),int) and 0<=d["score"]<=100 and isinstance(earned,int) and isinstance(available,int) and available>0 and d["score"]==round(earned/available*100) and all(x.get("status")=="not_applicable" and x.get("applicable") is False for x in checks if x.get("applicable") is False)); print(1 if ok else 0)' 2>/dev/null || echo 0)
+          echo "Website audit: HTTP $AUDIT_CODE; normalized score validation: $AUDIT_OK"
+          echo "Website audit response: $(head -c 1600 /tmp/website-audit.json 2>/dev/null)"
+
+          echo ""
           echo "---- Backlink audit upload check ----"
           cat > /tmp/backlink-audit-sample.csv <<'CSV'
           Source URL,Target URL,Anchor text,Spam Score,Page Views,Approval Status,Link Type,DA,DR
@@ -159,6 +167,10 @@ jobs:
           fi
           if [ "$KEYWORD_FIRST_CODE" != "200" ] || [ "$KEYWORD_NEXT_CODE" != "200" ] || [ "$KEYWORD_OK" -ne 1 ]; then
             echo "ERROR: Keyword relevance filtering or fresh-batch endpoint test failed."
+            exit 1
+          fi
+          if [ "$AUDIT_CODE" != "200" ] || [ "$AUDIT_OK" -ne 1 ]; then
+            echo "ERROR: Website SEO audit returned an invalid normalized score response."
             exit 1
           fi
           if [ "$SEARCH_OK" -ne 1 ]; then
