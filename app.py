@@ -362,6 +362,348 @@ def _robots_sitemap_info(final_url):
 
 
 
+
+def _onpage_scoped_url(value, root_host):
+    """Normalize a crawl candidate and keep it on the requested hostname."""
+    raw = str(value or '').strip()
+    if not raw:
+        return None
+    candidate = raw if re.match(r'^https?://', raw, flags=re.I) else 'https://' + raw
+    try:
+        parsed = urlparse(candidate)
+        if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            return None
+        if parsed.port and parsed.port not in (80, 443):
+            return None
+        host = parsed.hostname.lower().removeprefix('www.')
+        if host != root_host:
+            return None
+        # Query-string URLs are often search, filter, tracking, or calendar variants.
+        # Keep the crawl focused on stable, indexable page URLs.
+        if parsed.query:
+            return None
+        validate_public_host(parsed.hostname)
+        path = parsed.path or '/'
+        return parsed._replace(path=path, query='', fragment='').geturl()
+    except Exception:
+        return None
+
+
+def _onpage_sitemap_discovery(start_url, root_host):
+    """Read robots.txt and a bounded number of sitemap files for same-host URLs."""
+    parsed = urlparse(start_url)
+    origin = f'{parsed.scheme}://{parsed.netloc}'
+    robots = _safe_read_url(urljoin(origin + '/', 'robots.txt'), max_bytes=250000, accept='text/plain,*/*')
+    sitemap_queue = []
+    if robots.get('status') == 200:
+        for line in robots.get('body', '').splitlines():
+            if line.strip().lower().startswith('sitemap:'):
+                sitemap_url = line.split(':', 1)[1].strip()
+                scoped = _onpage_scoped_url(sitemap_url, root_host)
+                if scoped and scoped not in sitemap_queue:
+                    sitemap_queue.append(scoped)
+    if not sitemap_queue:
+        for path in ('/sitemap.xml', '/sitemap_index.xml', '/wp-sitemap.xml'):
+            sitemap_queue.append(urljoin(origin + '/', path.lstrip('/')))
+
+    page_urls = []
+    page_seen = set()
+    sitemap_seen = set()
+    checked = []
+    # Sitemap indexes can reference other sitemap files. Bound recursion and bytes.
+    while sitemap_queue and len(checked) < 12 and len(page_urls) < 20000:
+        sitemap_url = sitemap_queue.pop(0)
+        if sitemap_url in sitemap_seen:
+            continue
+        sitemap_seen.add(sitemap_url)
+        item = _safe_read_url(
+            sitemap_url, max_bytes=2000000,
+            accept='application/xml,text/xml,text/plain,*/*', timeout=10
+        )
+        checked.append({
+            'url': sitemap_url,
+            'status': item.get('status'),
+            'error': item.get('error')
+        })
+        if item.get('status') != 200 or not item.get('body'):
+            continue
+        try:
+            xml_root = ET.fromstring(item['body'])
+        except (ET.ParseError, ValueError):
+            continue
+        root_kind = str(xml_root.tag).split('}')[-1].lower()
+        locations = []
+        for node in xml_root.iter():
+            if str(node.tag).split('}')[-1].lower() == 'loc' and node.text:
+                locations.append(node.text.strip())
+        if 'sitemapindex' in root_kind:
+            for location in locations:
+                scoped = _onpage_scoped_url(location, root_host)
+                if scoped and scoped not in sitemap_seen and scoped not in sitemap_queue:
+                    sitemap_queue.append(scoped)
+        else:
+            for location in locations:
+                scoped = _onpage_scoped_url(location, root_host)
+                if scoped and scoped not in page_seen:
+                    page_seen.add(scoped)
+                    page_urls.append(scoped)
+                    if len(page_urls) >= 20000:
+                        break
+    return page_urls, checked, robots.get('status')
+
+
+def _onpage_fetch_one(url):
+    try:
+        report = fetch(url, include_sitewide=False)
+        return {'ok': True, 'url': report.get('url') or url, 'report': report}
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, ValueError) else (
+            'Could not fetch this page. It may block automated requests or be temporarily unavailable.'
+        )
+        return {'ok': False, 'url': url, 'error': message}
+
+
+def _onpage_seo_draft(url, report):
+    """Create editable, page-specific copy drafts from visible page signals."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or '').lower().removeprefix('www.')
+    brand = re.sub(r'[-_.]+', ' ', host.split(':')[0].split('.')[0]).strip().title() or host
+    h1_values = [str(item).strip() for item in report.get('h1') or [] if str(item).strip()]
+    title_current = ' '.join(str(report.get('title') or '').split()).strip()
+    topic = h1_values[0] if h1_values else title_current
+    topic = re.split(r'\s+[|–—]\s+', topic)[0].strip()
+    if not topic:
+        slug = next((part for part in reversed(parsed.path.split('/')) if part and part.lower() not in ('index', 'home')), '')
+        topic = re.sub(r'[-_]+', ' ', slug).strip().title() if slug else brand
+    topic = re.sub(r'\s+', ' ', topic).strip(' |–—:-')
+    if len(topic) > 90:
+        topic = topic[:87].rsplit(' ', 1)[0].rstrip(' ,;:-') + '…'
+    if not topic:
+        topic = brand
+
+    # Prefer a concise page-specific title, adding the site name only when useful.
+    suffix = ' | ' + brand
+    if title_current and 15 <= len(title_current) <= 60 and topic.casefold() in title_current.casefold():
+        recommended_title = title_current
+    else:
+        available = max(8, 60 - len(suffix))
+        title_topic = topic
+        if len(title_topic) > available:
+            title_topic = title_topic[:available].rsplit(' ', 1)[0].rstrip(' ,;:-')
+        candidate = title_topic + suffix
+        recommended_title = candidate if len(candidate) <= 60 else title_topic[:60].rstrip()
+    if not recommended_title:
+        recommended_title = topic[:60]
+
+    meta_current = ' '.join(str(report.get('description') or '').split()).strip()
+    recommended_meta = (
+        f'Explore {topic}. Find key information, useful guidance and practical next steps on {brand}.'
+    )
+    if len(recommended_meta) > 160:
+        recommended_meta = recommended_meta[:157].rsplit(' ', 1)[0].rstrip(' ,;:-') + '…'
+    if len(recommended_meta) < 70:
+        recommended_meta = (recommended_meta + ' Learn more about the topic and what to do next.')[:160]
+
+    recommended_h1 = h1_values[0] if len(h1_values) == 1 else topic
+    current_h2 = [str(item).strip() for item in report.get('h2') or [] if str(item).strip()]
+    h2_outline = current_h2[:8]
+    if not h2_outline:
+        h2_outline = [
+            f'Key details about {topic}',
+            f'How {topic} works',
+            f'What to know before taking the next step',
+            'Frequently asked questions'
+        ]
+    elif not any('frequently asked' in item.casefold() or item.casefold().startswith('faq') for item in h2_outline):
+        h2_outline.append('Frequently asked questions')
+
+    intro = (
+        f'This page focuses on {topic}. Start with a direct explanation, then cover the important details '
+        f'visitors need and answer the questions raised by the sections below. Add only verified facts, '
+        f'clear examples and a relevant next step.'
+    )
+    faq_questions = [
+        f'What should readers know about {topic}?',
+        f'Who is {topic} relevant to?',
+        f'What is the next step for someone interested in {topic}?'
+    ]
+
+    issues = []
+    if not title_current:
+        issues.append('Add a unique SEO title for this page.')
+    elif len(title_current) > 60:
+        issues.append('Review the long title and make the page topic clear near the beginning.')
+    if not meta_current:
+        issues.append('Add a unique meta description for this page.')
+    elif len(meta_current) > 160:
+        issues.append('Review the meta description for clarity and unnecessary repetition.')
+    if not h1_values:
+        issues.append('Add one clear, visible H1 that describes the main page topic.')
+    elif len(h1_values) > 1:
+        issues.append('Review the H1 hierarchy; keep the main page topic unmistakable.')
+    if not current_h2:
+        issues.append('Add descriptive section headings to organize the page for readers.')
+    if int(report.get('word_count') or 0) < 120:
+        issues.append('Review whether the page answers the visitor intent fully; there is no required Google word count.')
+    if int(report.get('images_missing_alt') or 0) > 0:
+        issues.append(f'Write descriptive alt text for {int(report.get("images_missing_alt") or 0)} informative image(s) missing the attribute.')
+    if int(report.get('internal_links') or 0) < 2:
+        issues.append('Add relevant contextual links to related pages where they genuinely help visitors.')
+    if report.get('noindex'):
+        issues.append('A noindex directive was detected. Confirm whether this page should appear in search before changing it.')
+    return {
+        'focus_keyword': topic,
+        'recommended': {
+            'title': recommended_title,
+            'meta_description': recommended_meta,
+            'h1': recommended_h1,
+            'intro_paragraph': intro,
+            'h2_outline': h2_outline,
+            'faq_questions': faq_questions
+        },
+        'issues': issues,
+        'current': {
+            'title': title_current,
+            'meta_description': meta_current,
+            'h1': h1_values,
+            'h2': current_h2,
+            'word_count': int(report.get('word_count') or 0),
+            'noindex': bool(report.get('noindex'))
+        }
+    }
+
+
+_ONPAGE_WRITER_CALLS = []
+_ONPAGE_WRITER_PER_IP_PER_HOUR = 6
+
+
+@app.get('/api/onpage-seo-writer')
+def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50):
+    """Discover same-host pages and create editable on-page SEO drafts for each."""
+    if max_pages < 1 or max_pages > 100:
+        raise HTTPException(400, 'Choose a page limit from 1 to 100.')
+    raw_url = (url or '').strip()
+    if not raw_url or len(raw_url) > 2048:
+        raise HTTPException(400, 'Enter your public website URL.')
+    candidate = raw_url if re.match(r'^https?://', raw_url, flags=re.I) else 'https://' + raw_url
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        raise HTTPException(400, 'Enter a valid public HTTP or HTTPS website URL.')
+    if parsed.port and parsed.port not in (80, 443):
+        raise HTTPException(400, 'Only standard HTTP/HTTPS ports are supported.')
+    try:
+        validate_public_host(parsed.hostname)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    root_host = parsed.hostname.lower().removeprefix('www.')
+    start_url = parsed._replace(fragment='', query='').geturl()
+    origin = f'{parsed.scheme}://{parsed.netloc}'
+    now = datetime.now(timezone.utc).timestamp()
+    ip = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+    if not ip and request.client:
+        ip = request.client.host
+    ip = ip or 'unknown'
+    global _ONPAGE_WRITER_CALLS
+    _ONPAGE_WRITER_CALLS = [item for item in _ONPAGE_WRITER_CALLS if item['ts'] > now - 3600]
+    if sum(1 for item in _ONPAGE_WRITER_CALLS if item['ip'] == ip) >= _ONPAGE_WRITER_PER_IP_PER_HOUR:
+        raise HTTPException(429, 'This connection has used its 6 on-page SEO crawls for the last 60 minutes. Please retry later.')
+    _ONPAGE_WRITER_CALLS.append({'ts': now, 'ip': ip})
+
+    sitemap_pages, sitemap_checks, robots_status = _onpage_sitemap_discovery(start_url, root_host)
+    seed_urls = [start_url, origin + '/'] + sitemap_pages
+    queued = []
+    sources = {}
+    seen = set()
+    for item in seed_urls:
+        scoped = _onpage_scoped_url(item, root_host)
+        if scoped and scoped not in seen:
+            seen.add(scoped)
+            queued.append(scoped)
+            sources[scoped] = 'Submitted URL' if scoped == start_url else ('XML sitemap' if scoped in sitemap_pages else 'Home page')
+    pages = []
+    failed_pages = []
+    fetched_urls = set()
+    max_discovered = 5000
+    workers = 6
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        while queued and len(pages) + len(failed_pages) < max_pages:
+            batch_size = min(workers, max_pages - len(pages) - len(failed_pages))
+            batch = queued[:batch_size]
+            del queued[:batch_size]
+            results = list(pool.map(_onpage_fetch_one, batch))
+            for item in results:
+                fetched_urls.add(item['url'])
+                if not item.get('ok'):
+                    failed_pages.append({'url': item['url'], 'error': item.get('error')})
+                    continue
+                report = item['report']
+                draft = _onpage_seo_draft(item['url'], report)
+                pages.append({
+                    'url': item['url'],
+                    'source': sources.get(batch[results.index(item)] if item in results else item['url'], 'Internal link'),
+                    'status': report.get('status'),
+                    'score': report.get('score'),
+                    'title': report.get('title') or '',
+                    'description': report.get('description') or '',
+                    'h1': report.get('h1') or [],
+                    'h2': report.get('h2') or [],
+                    'word_count': report.get('word_count') or 0,
+                    'images_missing_alt': report.get('images_missing_alt') or 0,
+                    'internal_links': report.get('internal_links') or 0,
+                    'draft': draft
+                })
+                for linked in report.get('internal_urls') or []:
+                    scoped = _onpage_scoped_url(linked, root_host)
+                    if scoped and scoped not in seen and len(seen) < max_discovered:
+                        seen.add(scoped)
+                        queued.append(scoped)
+                        sources[scoped] = 'Internal link'
+    # Mark repeated current titles/descriptions so duplicates are not overlooked.
+    title_counts = Counter(item['title'].strip().casefold() for item in pages if item['title'].strip())
+    description_counts = Counter(item['description'].strip().casefold() for item in pages if item['description'].strip())
+    for item in pages:
+        if item['title'].strip() and title_counts[item['title'].strip().casefold()] > 1:
+            item['draft']['issues'].append('This current title is duplicated across analyzed pages; create a distinct title.')
+        if item['description'].strip() and description_counts[item['description'].strip().casefold()] > 1:
+            item['draft']['issues'].append('This current meta description is duplicated across analyzed pages; write a unique description.')
+        if item['draft']['recommended']['title'].strip().casefold() == item['title'].strip().casefold() and item['draft']['issues']:
+            # Keep an existing good title when no title rewrite is needed; issues explain remaining work.
+            pass
+
+    if not pages:
+        details = failed_pages[:5]
+        raise HTTPException(502, 'No pages could be analyzed. The site may block automated requests or return JavaScript-only pages. Details: ' + json.dumps(details, ensure_ascii=False))
+    discovered_count = len(seen)
+    limit_reached = len(pages) + len(failed_pages) >= max_pages and bool(queued)
+    return {
+        'ok': True,
+        'site': origin,
+        'root_host': root_host,
+        'summary': {
+            'pages_analyzed': len(pages),
+            'pages_discovered': discovered_count,
+            'failed_pages': len(failed_pages),
+            'pages_with_issues': sum(1 for item in pages if item['draft']['issues']),
+            'pages_with_missing_title': sum(1 for item in pages if not item['title']),
+            'pages_with_missing_description': sum(1 for item in pages if not item['description'])
+        },
+        'crawl': {
+            'page_limit': max_pages,
+            'limit_reached': limit_reached,
+            'sitemap_pages_found': len(sitemap_pages),
+            'sitemaps_checked': sitemap_checks,
+            'robots_txt_status': robots_status,
+            'queued_not_yet_analyzed': len(queued),
+            'coverage_note': (
+                f'Analyzed {len(pages)} accessible HTML pages from sitemap and same-host links. '
+                + (f'The {max_pages}-page limit was reached; {len(queued)} discovered URLs remain in the crawl queue.' if limit_reached else 'The discovered sitemap and link queue was exhausted.')
+                + ' URLs requiring JavaScript rendering, blocked pages, query-string variants and pages absent from sitemaps or fetched links may not be included.'
+            )
+        },
+        'pages': pages,
+        'failed_pages': failed_pages
+    }
+
 def _calculate_audit_score(checks):
     """Normalize earned points over checks that genuinely apply to this page."""
     applicable = [item for item in checks if item.get('applicable', True)]
@@ -371,7 +713,7 @@ def _calculate_audit_score(checks):
     return score, earned, available, len(applicable)
 
 
-def fetch(url):
+def fetch(url, include_sitewide=True):
     url = (url or '').strip()
     if not url:
         raise ValueError('Enter a website URL.')
@@ -433,11 +775,17 @@ def fetch(url):
     final_host = (urlparse(final).hostname or '').lower()
     internal_links = 0
     external_links = 0
+    internal_urls = []
+    internal_seen = set()
     for href in parser.link_hrefs:
         target = urlparse(urljoin(final, href))
         if target.scheme in ('http', 'https') and target.hostname:
             if target.hostname.lower() == final_host:
                 internal_links += 1
+                normalized = target._replace(fragment='').geturl()
+                if normalized not in internal_seen and len(internal_urls) < 300:
+                    internal_seen.add(normalized)
+                    internal_urls.append(normalized)
             else:
                 external_links += 1
 
@@ -552,7 +900,7 @@ def fetch(url):
         'advice': 'This checks JSON syntax only, not full Schema.org correctness or rich-result eligibility. Structured data is optional; validate supported markup with Google’s Rich Results Test.'
     })
 
-    robots_result, sitemap_results = _robots_sitemap_info(final)
+    robots_result, sitemap_results = _robots_sitemap_info(final) if include_sitewide else ({'status': None, 'url': ''}, [])
     observations.append({
         'name': 'robots.txt',
         'status': 'info',
@@ -580,7 +928,7 @@ def fetch(url):
         'title': title, 'title_length': title_length, 'title_count': parser.title_count,
         'description': desc, 'description_length': desc_length,
         'h1': h1, 'h2': h2[:50], 'h3': h3[:50],
-        'word_count': len(words),
+        'word_count': len(words), 'content_excerpt': visible_text[:1600], 'internal_urls': internal_urls,
         'images': parser.images, 'images_missing_alt': parser.images_missing_alt,
         'images_empty_alt': parser.images_empty_alt,
         'links': len(parser.link_hrefs), 'internal_links': internal_links, 'external_links': external_links,
