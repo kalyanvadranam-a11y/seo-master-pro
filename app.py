@@ -673,6 +673,15 @@ _ONPAGE_H1_STOPWORDS = {
     'official', 'read', 'click', 'here', 'now', 'online', 'website'
 }
 
+_ONPAGE_H1_CITIES = [
+    'Hyderabad', 'Bengaluru', 'Bangalore', 'Chennai', 'Mumbai', 'New Delhi',
+    'Delhi', 'Pune', 'Kolkata', 'Ahmedabad', 'Jaipur', 'Lucknow', 'Noida',
+    'Gurugram', 'Gurgaon', 'Visakhapatnam', 'Vijayawada', 'Warangal',
+    'Coimbatore', 'Kochi', 'Mysuru', 'Mysore', 'Thiruvananthapuram',
+    'Indore', 'Bhopal', 'Nagpur', 'Surat', 'Vadodara', 'Patna', 'Ranchi',
+    'Dehradun', 'Chandigarh', 'Faridabad', 'Ghaziabad'
+]
+
 
 def _onpage_h1_clean(value):
     """Extract a natural page topic from a title or heading."""
@@ -685,8 +694,7 @@ def _onpage_h1_clean(value):
     )
     text = re.sub(r'\b(?:is|are)\s+hiring\s+for\b', ' ', text, flags=re.I)
     text = re.sub(r'^\s*(?:latest|breaking|exclusive)\s*[:\-–]\s*', '', text, flags=re.I)
-    text = re.sub(r'\s+', ' ', text).strip(' \t-–—:;,.|')
-    return text
+    return re.sub(r'\s+', ' ', text).strip(' \t-–—:;,.|')
 
 
 def _onpage_h1_tokens(value):
@@ -694,6 +702,27 @@ def _onpage_h1_tokens(value):
         token for token in re.findall(r'[^\W_]{2,}', str(value or '').casefold(), flags=re.UNICODE)
         if token not in _ONPAGE_H1_STOPWORDS and not token.isdigit()
     }
+
+
+def _onpage_h1_location(value):
+    """Return the start offset and normalized locality/city when present in a page phrase."""
+    match = re.search(r'\b(?:in|near|at)\s+(.+)$', str(value or '').strip(), flags=re.I)
+    if not match:
+        return None
+    tail = match.group(1).strip(' .,:;-')
+    if not tail:
+        return None
+    tail_low = tail.casefold()
+    for city in sorted(_ONPAGE_H1_CITIES, key=len, reverse=True):
+        city_low = city.casefold()
+        if tail_low == city_low:
+            return match.start(), city, match.group(0).strip()
+        if tail_low.endswith(city_low):
+            locality = tail[:len(tail) - len(city)].strip(' ,.-')
+            if locality:
+                return match.start(), locality.title() + ', ' + city, match.group(0).strip()
+    # A locality-only phrase is still useful, but never infer a city from body copy.
+    return match.start(), tail.title(), match.group(0).strip()
 
 
 def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content='', keyword_suggestions=None):
@@ -707,20 +736,15 @@ def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content=
         for item in (keyword_suggestions or [])
         if isinstance(item, dict) and item.get('keyword')
     ]
-    content = re.sub(r'\s+', ' ', str(content or '')).strip()
 
-    # Prefer a page-target phrase that carries the main service/topic and is not just brand copy.
-    source_candidates = []
+    candidates = []
     for value, source in (
         [(title_clean, 'SEO title'), (topic_clean, 'Page focus keyword')]
         + [(value, 'Existing H1') for value in current]
         + [(value, 'Related search phrase') for value in suggestions]
     ):
-        if not value:
-            continue
-        key = value.casefold()
-        if key not in {item[0].casefold() for item in source_candidates}:
-            source_candidates.append((value, source))
+        if value and value.casefold() not in {item[0].casefold() for item in candidates}:
+            candidates.append((value, source))
 
     def phrase_score(item):
         value, source = item
@@ -735,7 +759,7 @@ def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content=
             score += 4
         if re.search(r'\b(best|top|leading|trusted|professional)\b', low):
             score += 2
-        if re.search(r"\b(in|near|at)\s+[a-z][\w\s'-]*(?:,\s*[a-z][\w\s'-]*)?", low):
+        if _onpage_h1_location(value):
             score += 5
         if len(value.split()) < 3:
             score -= 10
@@ -745,66 +769,57 @@ def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content=
             score -= 15
         return score
 
-    chosen, chosen_source = max(source_candidates, key=phrase_score) if source_candidates else ('', 'Page topic')
+    chosen, chosen_source = max(candidates, key=phrase_score) if candidates else ('', 'Page topic')
     if not chosen:
         chosen = topic_clean or title_clean or 'Page Overview'
 
-    # Recognize locality + city even when websites omit capitalization or commas.
-    city_names = [
-        'Hyderabad', 'Bengaluru', 'Bangalore', 'Chennai', 'Mumbai', 'New Delhi',
-        'Delhi', 'Pune', 'Kolkata', 'Ahmedabad', 'Jaipur', 'Lucknow', 'Noida',
-        'Gurugram', 'Gurgaon', 'Visakhapatnam', 'Vijayawada', 'Warangal',
-        'Coimbatore', 'Kochi', 'Mysuru', 'Mysore', 'Thiruvananthapuram',
-        'Indore', 'Bhopal', 'Nagpur', 'Surat', 'Vadodara', 'Patna', 'Ranchi',
-        'Dehradun', 'Chandigarh', 'Faridabad', 'Ghaziabad'
-    ]
+    location = _onpage_h1_location(chosen)
+    if not location:
+        # If the selected autocomplete phrase lacks a place, use a location-bearing page title/H1.
+        for value in [title_clean, topic_clean] + current:
+            location = _onpage_h1_location(value)
+            if location:
+                chosen = value
+                chosen_source = 'Page location phrase'
+                break
 
-    def find_location(value):
-        value = str(value or '').strip()
-        for city in sorted(city_names, key=len, reverse=True):
-            match = re.search(
-                r'\b(?:in|near|at)\s+(.+?)(?:,\s*|\s+)(' + re.escape(city) + r')\s*
-        service_text = chosen[:location_match.start()].strip(' ,:-')
-        # If title uses "Best X" keep the modifier; never add unsupported superlatives.
+    if location:
+        location_start, location_text, location_evidence = location
+        service_text = chosen[:location_start].strip(' ,:-')
+        modifier = ''
         modifier_match = re.match(r'^(best|top|leading|trusted|professional)\s+(.+)$', service_text, flags=re.I)
         if modifier_match:
-            modifier = modifier_match.group(1).title()
+            modifier = modifier_match.group(1).title() + ' '
             service_text = modifier_match.group(2).strip()
-            recommended = f'{modifier} {service_text} in {location_text}'
-        else:
-            recommended = f'{service_text} in {location_text}'
+        if service_text.islower():
+            service_text = service_text.title()
+        recommended = service_text
+        if modifier:
+            recommended = modifier + recommended
+        recommended = (recommended + ' in ' + location_text).strip()
         pattern = 'Main service/topic + locality + city'
     else:
         recommended = chosen
         pattern = 'Main topic / target keyword'
 
-    # Normalize sentence case without changing acronyms or brand styling more than necessary.
     recommended = re.sub(r'\s+', ' ', recommended).strip(' .,:;|-')
     if len(recommended) > 100:
         recommended = recommended[:97].rsplit(' ', 1)[0].rstrip(' ,;:-')
     if recommended and recommended[-1] in '.!?':
         recommended = recommended[:-1].rstrip()
 
-    # Preserve an existing H1 only when it already expresses the target phrase cleanly.
-    good_existing = (
-        len(current) == 1
-        and 3 <= len(current[0].split()) <= 14
-        and len(_onpage_h1_tokens(current[0]).intersection(_onpage_h1_tokens(recommended)))
-            >= max(2, min(5, len(_onpage_h1_tokens(recommended))))
-        and current[0].casefold() == recommended.casefold()
-    )
-    if good_existing:
-        recommended = current[0]
-        reason = 'The existing H1 already matches the primary page topic and location naturally, so it has been retained.'
+    same_existing = len(current) == 1 and current[0].casefold() == recommended.casefold()
+    if same_existing:
+        reason = 'The existing H1 already matches the primary page keyword and location naturally, so it has been retained.'
         rewritten = False
     elif not current:
-        reason = 'No H1 was detected. This is a new, concise H1 built from the page’s main keyword and location signals.'
+        reason = 'No H1 was detected. This is a new, concise H1 based on the page topic and detected location.'
         rewritten = True
     elif len(current) > 1:
         reason = f'{len(current)} H1 headings were detected. Use one main H1 focused on the primary keyword and location.'
         rewritten = True
     else:
-        reason = 'The previous H1 did not express the main target phrase clearly. This version uses the main keyword and location without adding section headings.'
+        reason = 'The previous H1 was rewritten as a concise target-keyword heading. Section headings are not added to the H1.'
         rewritten = True
 
     evidence = []
@@ -812,12 +827,13 @@ def _onpage_recommend_h1(title, h1_values, h2_values, h3_values, topic, content=
         evidence.append('SEO title: ' + title_clean)
     if current:
         evidence.append('Existing H1: ' + ' | '.join(current[:3]))
-    if local_phrase:
-        evidence.append('Detected local phrase: ' + location_evidence)
+    if location:
+        evidence.append('Detected location: ' + location_evidence)
     if suggestions:
-        evidence.append('Related search suggestion checked: ' + suggestions[0])
+        evidence.append('Related search idea checked: ' + suggestions[0])
     if not evidence:
         evidence.append('Built from the detected page topic.')
+
     return {
         'h1': recommended,
         'reason': reason,
