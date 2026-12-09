@@ -2985,7 +2985,7 @@ def _openpagescore_rows(payload):
     """Extract row arrays from documented or wrapped OpenPageScore JSON responses."""
     if not isinstance(payload, dict):
         return []
-    for key in ('items', 'results', 'links', 'domains', 'data', 'referring_domains'):
+    for key in ('items', 'results', 'links', 'domains', 'data', 'rows', 'referring_domains'):
         candidate = payload.get(key)
         if isinstance(candidate, list):
             return candidate
@@ -3096,9 +3096,11 @@ def backlink_finder(url: str, request: FastAPIRequest, mode: str = 'existing',
         export_data = _openpagescore_export_links(target_domain)
         all_rows = export_data['referring_domains']
         page_rows = all_rows[offset:offset + limit]
-        total_count = data.get('referring_domains_total')
-        if total_count is None:
-            total_count = export_data.get('provider_total') or len(all_rows)
+        total_count = data.get('referring_domains_total') or export_data.get('provider_total') or len(all_rows)
+        try:
+            total_count = int(total_count)
+        except (TypeError, ValueError):
+            total_count = len(all_rows)
         next_offset = offset + len(page_rows)
         has_more = next_offset < len(all_rows)
         return {
