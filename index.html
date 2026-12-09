@@ -104,10 +104,14 @@
   <div class="paneltitle" style="margin-top:16px">Choose the type of publisher</div>
   <div class="formrow">
    <select id="direct-backlink-type" class="field grow">
-    <option value="all">All potential publisher opportunities</option>
-    <option value="guest">Guest post / editorial websites</option>
+    <option value="all">All backlink submission types</option>
+    <option value="pdf">PDF / document sharing</option>
+    <option value="image">Image / infographic submission</option>
+    <option value="bookmark">Social bookmarking</option>
+    <option value="directory">Website / business directories</option>
+    <option value="article">Article submission / publishing</option>
+    <option value="guest">Guest posts / editorial articles</option>
     <option value="resource">Resource pages</option>
-    <option value="directory">Business / industry directories</option>
     <option value="profile">Professional / member profiles</option>
     <option value="community">Relevant communities / forums</option>
     <option value="association">Industry associations</option>
@@ -422,8 +426,8 @@ function updateBacklinkFinderMode(){
   help.textContent='Find domains that link to the competitor websites you enter, but were not found linking to your website. These are link-building prospects, not existing backlinks to you.';
   button.textContent='Find competitor link sources';
  }else{
-  help.textContent='Searches the public web for possible publishers by industry and opportunity type. Results need manual review and are not verified backlinks.';
-  button.textContent='Find publisher opportunities';
+  help.textContent='Search for PDF, image, bookmark, directory, article and other submission platforms for your topic. Open the exact query in Google from the results panel. Opportunities must be reviewed; this tool does not publish links.';
+  button.textContent='Find backlink opportunities';
  }
  document.getElementById('direct-backlink-status').textContent='';
 }
@@ -578,19 +582,26 @@ async function findDirectBacklinks(){
    directBacklinkResults=Array.isArray(data.results)?data.results:[];
    document.getElementById('direct-backlink-caption').textContent=
     'Target: '+data.target_domain+' · Topic: '+(data.topic_detected||'not available')+' · Country: '+data.country;
+   const googleSearchUrl=data.google_search_url||('https://www.google.com/search?q='+encodeURIComponent(data.query||''));
+   const googleActions='<div class="formrow" style="margin:10px 0;gap:8px;flex-wrap:wrap">'+
+    '<a class="btn secondary small" href="'+esc(googleSearchUrl)+'" target="_blank" rel="noopener noreferrer">Open this search in Google ↗</a>'+
+    (data.google_images_url?'<a class="btn secondary small" href="'+esc(data.google_images_url)+'" target="_blank" rel="noopener noreferrer">Open Google Images ↗</a>':'')+
+    '</div><div class="backlink-help">Search query: '+esc(data.query||'')+'</div>'+
+    '<div class="backlink-help">Result provider: '+esc(data.provider||'Public web search')+'. Google API '+(data.google_api_configured?'is configured for this app.':'is not connected; use the Google button above to view Google results directly.')+'</div>'+
+    '<div class="backlink-help">'+esc(data.notice)+'</div>';
    if(!directBacklinkResults.length){
-    resultBox.innerHTML='<div class="empty">No matching publisher results were returned. Try a more specific industry topic.</div>';
+    resultBox.innerHTML=googleActions+'<div class="empty">No matching publisher websites were returned in the app results. Open the same query in Google above or try another topic.</div>';
    }else{
     const savedUrls=new Set();try{JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]').forEach(x=>savedUrls.add(x.url+'|'+directBacklinkTarget));}catch(_){}
-    resultBox.innerHTML='<div class="backlink-meta">Found '+directBacklinkResults.length+' public search results · '+esc(data.provider)+'</div>'+
-     '<div class="backlink-help">'+esc(data.notice)+'</div>'+
+    resultBox.innerHTML=googleActions+
+     '<div class="backlink-meta">Found '+directBacklinkResults.length+' public search results · '+esc(data.provider)+'</div>'+
      '<div class="tablewrap"><table><thead><tr><th>#</th><th>Website / page</th><th>Opportunity type</th><th>Action</th></tr></thead><tbody>'+
      directBacklinkResults.map((item,index)=>{
       const saved=savedUrls.has(item.url+'|'+directBacklinkTarget);
       return '<tr><td>'+(index+1)+'</td><td><b>'+esc(item.title)+'</b><div class="backlink-meta"><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.domain)+'</a></div><div class="hint">'+esc(item.description||'No description supplied by the search provider.')+'</div></td><td>'+esc(item.backlink_type)+'</td><td><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Open ↗</a><div style="margin-top:7px"><button class="btn secondary small" data-save-index="'+index+'" onclick="saveDirectProspect('+index+')" '+(saved?'disabled':'')+'>'+(saved?'Saved':'Save opportunity')+'</button></div></td></tr>';
      }).join('')+'</tbody></table></div>';
    }
-   status.textContent='Publisher search complete. '+directBacklinkResults.length+' unverified opportunities returned.';
+   status.textContent='Backlink opportunity search complete. '+directBacklinkResults.length+' unverified submission platforms returned.';
    loadDirectSavedProspects();
   }
  }catch(error){
