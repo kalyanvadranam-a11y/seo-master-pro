@@ -57,6 +57,30 @@ jobs:
           assert (score, earned, available, scored) == (50, 15, 30, 2), (score, earned, available, scored)
           print("SEO audit score normalization checks passed")
           PY
+      - name: Validate on-page SEO writer draft and URL scope
+        run: |
+          python - <<'PY'
+          import app
+          assert app._onpage_scoped_url("https://www.example.com/guides/seo#top", "example.com") == "https://www.example.com/guides/seo"
+          assert app._onpage_scoped_url("https://other.example/guides/seo", "example.com") is None
+          assert app._onpage_scoped_url("https://example.com/search?q=seo", "example.com") is None
+          assert app._onpage_is_html_candidate("https://example.com/guide/seo")
+          assert not app._onpage_is_html_candidate("https://example.com/files/guide.pdf")
+          draft = app._onpage_seo_draft("https://example.com/guides/seo-audit", {
+              "title": "", "description": "", "h1": ["SEO Audit Guide"],
+              "h2": ["Technical checks", "Content review"], "word_count": 85,
+              "images_missing_alt": 2, "internal_links": 1, "noindex": False
+          })
+          recommended = draft["recommended"]
+          assert draft["focus_keyword"] == "SEO Audit Guide"
+          assert 1 <= len(recommended["title"]) <= 60
+          assert 70 <= len(recommended["meta_description"]) <= 160
+          assert recommended["h1"] == "SEO Audit Guide"
+          assert recommended["h2_outline"][:2] == ["Technical checks", "Content review"]
+          assert recommended["intro_paragraph"] and recommended["faq_questions"]
+          assert any("meta description" in item.lower() for item in draft["issues"])
+          print("On-page SEO URL scope and copy draft checks passed")
+          PY
       - name: Validate backlink graph response parsing
         run: |
           python - <<'PY'
