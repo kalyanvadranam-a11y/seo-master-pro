@@ -65,7 +65,10 @@
   <div class="card">
    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
     <div><div class="paneltitle">Page-by-page SEO drafts</div><div class="sub" id="onpage-caption">Review each page before publishing.</div></div>
-    <button class="btn secondary small" onclick="exportOnPageSeoCsv()">Export all pages as CSV</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+     <button class="btn secondary small" onclick="downloadOnPageH1Csv()">Download H1 recommendations</button>
+     <button class="btn secondary small" onclick="exportOnPageSeoCsv()">Export all pages as CSV</button>
+    </div>
    </div>
    <div id="onpage-coverage" class="backlink-help"></div>
    <div id="onpage-page-drafts" style="margin-top:14px"></div>
@@ -948,7 +951,8 @@ function renderOnPageSeoResults(data){
    field('Secondary keyword ideas',(Array.isArray(d.secondary_keywords)?d.secondary_keywords:[]).join(', '))+
    field('Likely search intent',d.search_intent)+
    field('Recommended URL slug (review before changing)',r.slug)+
-   field('Recommended H1 (visible page heading, distinct from SEO title)',r.h1)+
+   field('Recommended H1 (main keyword + location)',r.h1)+
+   field('H1 format',r.h1_pattern||'Main topic / target keyword')+
    field('Why this H1 is recommended',r.h1_reason)+
    field('Page evidence used for this H1',r.h1_basis)+
    field('Draft introduction paragraph',r.intro_paragraph)+
@@ -986,6 +990,7 @@ function onPageDraftText(page){
   'CURRENT META DESCRIPTION: '+(c.meta_description||'Missing'),
   'RECOMMENDED META DESCRIPTION: '+(r.meta_description||''),
   'RECOMMENDED H1 (VISIBLE PAGE HEADING): '+(r.h1||''),
+  'H1 FORMAT: '+(r.h1_pattern||'Main topic / target keyword'),
   'H1 RECOMMENDATION RATIONALE: '+(r.h1_reason||''),
   'H1 PAGE EVIDENCE: '+(r.h1_basis||''),
   'DRAFT INTRODUCTION: '+(r.intro_paragraph||''),
@@ -1010,15 +1015,31 @@ async function copyOnPageDraft(index){
   document.getElementById('onpage-status').textContent='Copied SEO draft for '+page.url;
  }catch(_){document.getElementById('onpage-status').textContent='Could not copy automatically. Select the text in the page details.';}
 }
+
+function downloadOnPageH1Csv(){
+ if(!onPageSeoData||!Array.isArray(onPageSeoData.pages)||!onPageSeoData.pages.length){
+  document.getElementById('onpage-status').textContent='Analyze a website first.';return;
+ }
+ const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
+ const rows=[['Page URL','Current H1','Recommended H1','H1 format','Reason','Evidence used']];
+ onPageSeoData.pages.forEach(page=>{
+  const r=(page.draft||{}).recommended||{},c=(page.draft||{}).current||{};
+  rows.push([page.url,(c.h1||[]).join(' | '),r.h1,r.h1_pattern,r.h1_reason,r.h1_basis]);
+ });
+ const csv='\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\r\n');
+ download(csv,'on-page-h1-recommendations.csv','text/csv;charset=utf-8;');
+ document.getElementById('onpage-status').textContent='Downloaded H1 recommendations for '+onPageSeoData.pages.length+' pages.';
+}
+
 function exportOnPageSeoCsv(){
  if(!onPageSeoData||!Array.isArray(onPageSeoData.pages)||!onPageSeoData.pages.length){
   document.getElementById('onpage-status').textContent='Analyze a website first.';return;
  }
  const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
- const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Keyword ideas','Keyword groups and intent','Search intent','Keyword market','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','H1 recommendation rationale','H1 page evidence','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
+ const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Keyword ideas','Keyword groups and intent','Search intent','Keyword market','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','H1 format','H1 recommendation rationale','H1 page evidence','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
  onPageSeoData.pages.forEach(page=>{
   const d=page.draft||{},r=d.recommended||{},c=d.current||{};
-  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword+' ['+x.group+' / '+x.intent+' / '+x.source+']').join(' | '),d.search_intent,((d.keyword_research||{}).country||'')+'/'+((d.keyword_research||{}).language||''),c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,r.h1_reason,r.h1_basis,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
+  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword+' ['+x.group+' / '+x.intent+' / '+x.source+']').join(' | '),d.search_intent,((d.keyword_research||{}).country||'')+'/'+((d.keyword_research||{}).language||''),c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,r.h1_pattern,r.h1_reason,r.h1_basis,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
  });
  download(rows.map(row=>row.map(cell).join(',')).join('\r\n'),'on-page-seo-writer-all-pages.csv','text/csv;charset=utf-8;');
 }
