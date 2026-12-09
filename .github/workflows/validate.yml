@@ -57,6 +57,17 @@ jobs:
           assert (score, earned, available, scored) == (50, 15, 30, 2), (score, earned, available, scored)
           print("SEO audit score normalization checks passed")
           PY
+      - name: Validate backlink graph response parsing
+        run: |
+          python - <<'PY'
+          import app
+          flat = {"results": [{"domain": "source-one.example"}, {"domain": "source-two.example"}]}
+          assert app._openpagescore_rows(flat) == flat["results"]
+          nested = {"data": {"items": [{"domain": "nested-source.example"}]}}
+          assert app._openpagescore_rows(nested) == nested["data"]["items"]
+          assert app._openpagescore_rows({"error": "not_found"}) == []
+          print("Backlink graph response parsing checks passed")
+          PY
       - name: Validate keyword typo matching
         run: |
           python - <<'PY'
