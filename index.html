@@ -948,7 +948,9 @@ function renderOnPageSeoResults(data){
    field('Secondary keyword ideas',(Array.isArray(d.secondary_keywords)?d.secondary_keywords:[]).join(', '))+
    field('Likely search intent',d.search_intent)+
    field('Recommended URL slug (review before changing)',r.slug)+
-   field('Recommended H1',r.h1)+
+   field('Recommended H1 (visible page heading, distinct from SEO title)',r.h1)+
+   field('Why this H1 is recommended',r.h1_reason)+
+   field('Page evidence used for this H1',r.h1_basis)+
    field('Draft introduction paragraph',r.intro_paragraph)+
    field('Suggested H2 outline',(Array.isArray(r.h2_outline)?r.h2_outline:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
    field('Suggested H3 outline',(Array.isArray(r.h3_outline)?r.h3_outline:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
@@ -983,7 +985,9 @@ function onPageDraftText(page){
   'RECOMMENDED TITLE: '+(r.title||''),
   'CURRENT META DESCRIPTION: '+(c.meta_description||'Missing'),
   'RECOMMENDED META DESCRIPTION: '+(r.meta_description||''),
-  'RECOMMENDED H1: '+(r.h1||''),
+  'RECOMMENDED H1 (VISIBLE PAGE HEADING): '+(r.h1||''),
+  'H1 RECOMMENDATION RATIONALE: '+(r.h1_reason||''),
+  'H1 PAGE EVIDENCE: '+(r.h1_basis||''),
   'DRAFT INTRODUCTION: '+(r.intro_paragraph||''),
   'SUGGESTED H2 OUTLINE:\n'+(r.h2_outline||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
   'SUGGESTED H3 OUTLINE:\n'+(r.h3_outline||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
@@ -1011,10 +1015,10 @@ function exportOnPageSeoCsv(){
   document.getElementById('onpage-status').textContent='Analyze a website first.';return;
  }
  const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
- const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Keyword ideas','Keyword groups and intent','Search intent','Keyword market','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
+ const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Keyword ideas','Keyword groups and intent','Search intent','Keyword market','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','H1 recommendation rationale','H1 page evidence','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
  onPageSeoData.pages.forEach(page=>{
   const d=page.draft||{},r=d.recommended||{},c=d.current||{};
-  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword+' ['+x.group+' / '+x.intent+' / '+x.source+']').join(' | '),d.search_intent,((d.keyword_research||{}).country||'')+'/'+((d.keyword_research||{}).language||''),c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
+  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword+' ['+x.group+' / '+x.intent+' / '+x.source+']').join(' | '),d.search_intent,((d.keyword_research||{}).country||'')+'/'+((d.keyword_research||{}).language||''),c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,r.h1_reason,r.h1_basis,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
  });
  download(rows.map(row=>row.map(cell).join(',')).join('\r\n'),'on-page-seo-writer-all-pages.csv','text/csv;charset=utf-8;');
 }
