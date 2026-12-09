@@ -2979,6 +2979,123 @@ def _backlink_topic_from_url(website_url, domain):
 
 
 
+def _openpagescore_rows(payload):
+    """Extract row arrays from documented or wrapped OpenPageScore JSON responses."""
+    if not isinstance(payload, dict):
+        return []
+    for key in ('items', 'results', 'links', 'domains', 'data', 'referring_domains'):
+        candidate = payload.get(key)
+        if isinstance(candidate, list):
+            return candidate
+        if isinstance(candidate, dict):
+            nested = _openpagescore_rows(candidate)
+            if nested:
+                return nested
+    return []
+
+
+@app.get('/api/backlink-finder')
+def backlink_finder(url: str, request: FastAPIRequest, mode: str = 'existing',
+                    competitors: str = '', limit: int = 100):
+    """Find actual referring domains or competitor link-gap domains from OpenPageScore."""
+    if mode not in {'existing', 'gap'}:
+        raise HTTPException(400, 'Choose existing backlinks or competitor link gap.')
+    try:
+        target = _validate_public_backlink_target(url)
+        target_domain = normalize_site_domain(target)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    _check_public_backlink_rate_limit(request)
+    limit = max(1, min(int(limit or 100), 1000))
+
+    if mode == 'existing':
+        data = public_backlink_lookup(url=target_domain, limit=limit)
+        return {
+            'ok': True,
+            'mode': 'existing',
+            'target_domain': target_domain,
+            'provider': 'OpenPageScore / Common Crawl',
+            'data_release': data.get('data_release'),
+            'total_referring_domains': data.get('referring_domains_total', len(data.get('referring_domains') or [])),
+            'referring_domains': data.get('referring_domains') or [],
+            'scope': 'Domain-level inbound links seen across the last four quarterly releases (about 12 months).',
+            'page_level_urls_available': False,
+            'notice': (
+                'These are actual referring domains in the public Common Crawl link graph. '
+                'This free dataset gives domains, not the exact source-page URLs or anchor text, '
+                'and it is a sample of the web rather than a complete commercial backlink index.'
+            ),
+            'source_url': 'https://openpagescore.com/api'
+        }
+
+    raw_competitors = [item.strip() for item in re.split(r'[,;\n]+', str(competitors or '')) if item.strip()]
+    if not raw_competitors:
+        raise HTTPException(400, 'Enter at least one competitor domain for link-gap discovery.')
+    if len(raw_competitors) > 10:
+        raise HTTPException(400, 'Enter no more than 10 competitor domains.')
+    competitor_domains = []
+    for raw in raw_competitors:
+        try:
+            candidate = normalize_site_domain(raw)
+        except ValueError:
+            raise HTTPException(400, f'Invalid competitor domain: {raw}')
+        if candidate == target_domain or candidate in competitor_domains:
+            continue
+        competitor_domains.append(candidate)
+    if not competitor_domains:
+        raise HTTPException(400, 'Enter a competitor domain different from your own website.')
+
+    payload = _openpagescore_get('linkgap', {
+        'domain': target_domain,
+        'competitor': ','.join(competitor_domains),
+        'limit': limit
+    })
+    source_rows = _openpagescore_rows(payload)
+    rows, seen = [], set()
+    for item in source_rows:
+        if not isinstance(item, dict):
+            continue
+        domain = str(item.get('domain') or item.get('referring_domain') or '').strip().lower().rstrip('.')
+        if not domain or domain == target_domain or domain in seen:
+            continue
+        seen.add(domain)
+        links_to = item.get('links_to') or item.get('competitors') or []
+        if isinstance(links_to, str):
+            links_to = [links_to]
+        rows.append({
+            'domain': domain,
+            'count': item.get('count') if item.get('count') is not None else len(links_to),
+            'links_to': links_to if isinstance(links_to, list) else [],
+            'openpage_score': item.get('openpage_score') or item.get('openpagescore'),
+            'pagerank_score': item.get('pagerank_score'),
+            'crawl_priority': item.get('crawl_priority'),
+            'last_seen': item.get('last_seen')
+        })
+        if len(rows) >= limit:
+            break
+    total = payload.get('total') if isinstance(payload, dict) else None
+    if total is None:
+        total = len(rows)
+    return {
+        'ok': True,
+        'mode': 'gap',
+        'target_domain': target_domain,
+        'competitors': competitor_domains,
+        'provider': 'OpenPageScore / Common Crawl',
+        'data_release': payload.get('release') if isinstance(payload, dict) else None,
+        'total_results': total,
+        'results': rows,
+        'skipped_competitors': payload.get('skipped', []) if isinstance(payload, dict) else [],
+        'notice': (
+            'These domains already link to one or more selected competitors but were not found '
+            'linking to your domain in this public graph. They are relevant outreach prospects, '
+            'not guaranteed placements. The source provides referring domains, not the exact '
+            'referring-page URLs or anchor text.'
+        ),
+        'source_url': 'https://openpagescore.com/api'
+    }
+
+
 @app.get('/api/backlink-prospects/direct')
 def direct_backlink_prospects(url: str, category: str, country: str,
                               request: FastAPIRequest, topic: str = ''):
