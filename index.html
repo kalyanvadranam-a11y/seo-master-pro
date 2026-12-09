@@ -34,8 +34,8 @@
  <div class="pagehead"><div><div class="eyebrow">SITEWIDE SEO CONTENT WORKSPACE</div><div class="h1">On-Page SEO Writer</div><div class="sub">Paste your website once. Discover public pages from XML sitemaps and internal links, analyze each page, and prepare SEO copy drafts for every page found.</div></div></div>
  <div class="card">
   <div class="paneltitle">1. Website URL</div>
-  <div class="formrow"><input id="onpage-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"><select id="onpage-max-pages" class="field" aria-label="Maximum pages to analyze"><option value="20">20 pages</option><option value="50" selected>50 pages</option><option value="100">100 pages</option></select></div>
-  <div class="hint">The crawler checks robots.txt and XML sitemaps first, then follows same-site links. Choose the maximum number of pages per run.</div>
+  <div class="formrow"><input id="onpage-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"><select id="onpage-max-pages" class="field" aria-label="Maximum pages to analyze"><option value="20">20 pages</option><option value="50">50 pages</option><option value="100" selected>100 pages</option></select></div>
+  <div class="hint">The crawler checks robots.txt and XML sitemap indexes, then follows same-site links. It analyzes up to the selected page limit per run; URLs beyond that limit are listed as remaining crawl coverage, not silently marked complete.</div>
   <div class="formrow"><button id="onpage-run" class="btn" onclick="runOnPageSeoWriter()">Analyze website and write SEO drafts</button><button class="btn secondary" onclick="clearOnPageSeoWriter()">Clear</button></div>
   <div class="status" id="onpage-status" aria-live="polite"></div>
  </div>
@@ -45,6 +45,18 @@
    <div class="card"><div class="metric" id="onpage-m-discovered">0</div><div class="metriclabel">Page URLs discovered</div></div>
    <div class="card"><div class="metric" id="onpage-m-issues">0</div><div class="metriclabel">Pages needing review</div></div>
    <div class="card"><div class="metric" id="onpage-m-failed">0</div><div class="metriclabel">Pages not fetched</div></div>
+  </div>
+  <div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+   <div class="card"><div class="metric" id="onpage-m-avg-score">—</div><div class="metriclabel">Average page audit score / 100</div></div>
+   <div class="card"><div class="metric" id="onpage-m-no-title">0</div><div class="metriclabel">Pages missing SEO titles</div></div>
+   <div class="card"><div class="metric" id="onpage-m-no-meta">0</div><div class="metriclabel">Pages missing meta descriptions</div></div>
+   <div class="card"><div class="metric" id="onpage-m-duplicates">0</div><div class="metriclabel">Duplicate title / description groups</div></div>
+  </div>
+  <div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+   <div class="card"><div class="metric" id="onpage-m-no-h1">0</div><div class="metriclabel">Pages missing H1</div></div>
+   <div class="card"><div class="metric" id="onpage-m-no-alt">0</div><div class="metriclabel">Pages with image ALT gaps</div></div>
+   <div class="card"><div class="metric" id="onpage-m-duplicate-titles">0</div><div class="metriclabel">Duplicate title groups</div></div>
+   <div class="card"><div class="metric" id="onpage-m-duplicate-meta">0</div><div class="metriclabel">Duplicate meta groups</div></div>
   </div>
   <div class="card">
    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -895,6 +907,14 @@ function renderOnPageSeoResults(data){
  document.getElementById('onpage-m-discovered').textContent=Number(summary.pages_discovered||0).toLocaleString();
  document.getElementById('onpage-m-issues').textContent=Number(summary.pages_with_issues||0).toLocaleString();
  document.getElementById('onpage-m-failed').textContent=Number(summary.failed_pages||0).toLocaleString();
+ document.getElementById('onpage-m-avg-score').textContent=Number(summary.average_seo_score||0).toLocaleString()+'/100';
+ document.getElementById('onpage-m-no-title').textContent=Number(summary.pages_with_missing_title||0).toLocaleString();
+ document.getElementById('onpage-m-no-meta').textContent=Number(summary.pages_with_missing_description||0).toLocaleString();
+ document.getElementById('onpage-m-duplicates').textContent=(Number(summary.duplicate_titles||0)+Number(summary.duplicate_descriptions||0)).toLocaleString();
+ document.getElementById('onpage-m-no-h1').textContent=Number(summary.pages_missing_h1||0).toLocaleString();
+ document.getElementById('onpage-m-no-alt').textContent=Number(summary.pages_missing_alt||0).toLocaleString();
+ document.getElementById('onpage-m-duplicate-titles').textContent=Number(summary.duplicate_titles||0).toLocaleString();
+ document.getElementById('onpage-m-duplicate-meta').textContent=Number(summary.duplicate_descriptions||0).toLocaleString();
  document.getElementById('onpage-caption').textContent=(data.root_host||data.site||'Website')+' · '+pages.length+' page drafts generated · Click a page to review its copy.';
  const checked=(crawl.sitemaps_checked||[]).length;
  document.getElementById('onpage-coverage').textContent=
@@ -906,11 +926,24 @@ function renderOnPageSeoResults(data){
   const path=(()=>{try{return new URL(page.url).pathname||'/'}catch(_){return page.url}})();
   const field=(label,value)=>'<div class="check"><div style="min-width:0;width:100%"><b>'+esc(label)+'</b><div class="hint" style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px">'+esc(value||'Not available')+'</div></div></div>';
   const issueHtml=issues.length?'<ul>'+issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<span class="pass">No obvious issues found by this HTML check. Review content quality manually.</span>';
-  const body=field('Suggested primary keyword / topic',d.focus_keyword)+
+  const imageAlt=(Array.isArray(r.image_alt_suggestions)?r.image_alt_suggestions:[]).map((x,i)=>(i+1)+'. '+(x.image_url||'Image URL not found')+'\nSuggested ALT: '+(x.suggested_alt||'Inspect the image and write accurate alt text')+'\n'+(x.note||'')).join('\n\n');
+  const internalLinks=(Array.isArray(r.internal_link_suggestions)?r.internal_link_suggestions:[]).map((x,i)=>(i+1)+'. '+x.target_url+'\nAnchor: '+x.anchor_text+'\n'+x.relationship+' · '+(x.existing_link?'Already linked':'Suggested link to add')).join('\n\n');
+  const body=field('Primary focus keyword',d.focus_keyword)+
+   field('Secondary keyword ideas',(Array.isArray(d.secondary_keywords)?d.secondary_keywords:[]).join(', '))+
+   field('Likely search intent',d.search_intent)+
+   field('Recommended URL slug (review before changing)',r.slug)+
    field('Recommended H1',r.h1)+
    field('Draft introduction paragraph',r.intro_paragraph)+
    field('Suggested H2 outline',(Array.isArray(r.h2_outline)?r.h2_outline:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
+   field('Suggested H3 outline',(Array.isArray(r.h3_outline)?r.h3_outline:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
    field('FAQ questions to consider',(Array.isArray(r.faq_questions)?r.faq_questions:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
+   field('Image ALT text ideas',imageAlt||'No missing ALT attributes were found, or no safe filename-based suggestion could be made.')+
+   field('Internal-link opportunities',internalLinks||'No clearly related analyzed page was found. Review the site navigation and contextual links manually.')+
+   field('Recommended Open Graph title',r.og_title)+
+   field('Recommended Open Graph description',r.og_description)+
+   field('Current canonical URL',c.canonical)+
+   field('Existing schema types',(Array.isArray(c.schema_types)?c.schema_types:[]).join(', ')||'No JSON-LD schema type detected')+
+   field('Suggested WebPage JSON-LD',r.schema_jsonld)+
    '<div class="check"><div style="min-width:0;width:100%"><b>On-page actions</b><div class="hint">'+issueHtml+'</div></div></div>'+
    '<div class="hint">Current page: '+Number(page.word_count||0)+' visible words · '+Number(page.internal_links||0)+' internal links · '+Number(page.images_missing_alt||0)+' images missing alt attributes · Audit diagnostic: '+(page.score??'—')+'/100</div>';
   return '<details class="card" style="margin:12px 0;padding:0"><summary style="cursor:pointer;padding:16px;list-style:inside"><b>'+esc(path)+'</b> <span class="pill">'+esc(page.source||'Discovered page')+'</span> <span class="pill">'+issues.length+' review items</span><div class="hint" style="margin:6px 0 0;overflow-wrap:anywhere">'+esc(page.url)+'</div></summary><div style="padding:0 16px 16px">'+field('Current SEO title',c.title)+field('Recommended SEO title',r.title)+field('Current meta description',c.meta_description)+field('Recommended meta description',r.meta_description)+body+'<div class="formrow"><button class="btn secondary small" onclick="copyOnPageDraft('+index+')">Copy this page draft</button></div></div></details>';
@@ -924,6 +957,10 @@ function onPageDraftText(page){
  return [
   'PAGE URL: '+page.url,
   'FOCUS KEYWORD / TOPIC: '+(d.focus_keyword||''),
+  'SECONDARY KEYWORD IDEAS: '+(d.secondary_keywords||[]).join(', '),
+  'SEARCH INTENT: '+(d.search_intent||''),
+  'CURRENT URL SLUG: '+(c.slug||''),
+  'RECOMMENDED URL SLUG: '+(r.slug||''),
   'CURRENT TITLE: '+(c.title||'Missing'),
   'RECOMMENDED TITLE: '+(r.title||''),
   'CURRENT META DESCRIPTION: '+(c.meta_description||'Missing'),
@@ -931,6 +968,12 @@ function onPageDraftText(page){
   'RECOMMENDED H1: '+(r.h1||''),
   'DRAFT INTRODUCTION: '+(r.intro_paragraph||''),
   'SUGGESTED H2 OUTLINE:\n'+(r.h2_outline||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
+  'SUGGESTED H3 OUTLINE:\n'+(r.h3_outline||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
+  'IMAGE ALT IDEAS:\n'+(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' | '+(x.suggested_alt||'Review image manually')).join('\n'),
+  'INTERNAL LINK IDEAS:\n'+(r.internal_link_suggestions||[]).map(x=>x.target_url+' | '+x.anchor_text+' | '+(x.existing_link?'Existing':'Suggested')).join('\n'),
+  'OPEN GRAPH TITLE: '+(r.og_title||''),
+  'OPEN GRAPH DESCRIPTION: '+(r.og_description||''),
+  'SUGGESTED WEBPAGE JSON-LD:\n'+(r.schema_jsonld||''),
   'FAQ IDEAS:\n'+(r.faq_questions||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
   'ON-PAGE ACTIONS:\n'+(d.issues||[]).map((x,i)=>(i+1)+'. '+x).join('\n')
  ].join('\n\n');
@@ -950,10 +993,10 @@ function exportOnPageSeoCsv(){
   document.getElementById('onpage-status').textContent='Analyze a website first.';return;
  }
  const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
- const rows=[['Page URL','Discovery source','Focus keyword/topic','Current title','Recommended SEO title','Current meta description','Recommended meta description','Current H1','Recommended H1','Suggested H2 outline','Draft introduction','FAQ ideas','On-page actions']];
+ const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Search intent','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
  onPageSeoData.pages.forEach(page=>{
   const d=page.draft||{},r=d.recommended||{},c=d.current||{};
-  rows.push([page.url,page.source,d.focus_keyword,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,(r.h2_outline||[]).join(' | '),r.intro_paragraph,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
+  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),d.search_intent,c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
  });
  download(rows.map(row=>row.map(cell).join(',')).join('\r\n'),'on-page-seo-writer-all-pages.csv','text/csv;charset=utf-8;');
 }
