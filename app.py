@@ -1021,7 +1021,7 @@ def _keyword_token_match(seed_token, candidate_tokens):
 
 
 def _keyword_token_matches(seed_token, candidate_tokens):
-    return _keyword_token_match(seed_token, candidate_tokens)
+    return _keyword_token_match(seed_token, candidate_tokens)[0]
 
 @app.get('/api/keywords')
 def keywords(q:str, country:str='in', language:str='en', limit:int=80, batch:int=0):
