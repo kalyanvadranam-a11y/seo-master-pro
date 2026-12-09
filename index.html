@@ -30,7 +30,23 @@
 </div>
 </section>
 <section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Inspect one public page, show evidence for each check, and separate technical findings from optional observations.</div></div></div><div class="card"><div class="paneltitle">Audit a website page</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
-<section id="competitor" class="page hidden"><div class="pagehead"><div><div class="eyebrow">COMPETITIVE INTELLIGENCE</div><div class="h1">Competitor Research</div><div class="sub">Inspect a competitor URL and review its on-page SEO signals.</div></div></div><div class="card"><div class="paneltitle">Analyze competitor page</div><div class="formrow"><input id="compurl" class="field grow" placeholder="https://competitor.com/page"><button class="btn" onclick="runCompetitor()">Analyze competitor</button></div><div class="status" id="compstatus"></div></div><div id="compresult" class="hidden" style="margin-top:16px"></div></section>
+<section id="competitor" class="page hidden">
+ <div class="pagehead">
+  <div><div class="eyebrow">COMPETITIVE INTELLIGENCE</div><div class="h1">Competitor Research</div>
+  <div class="sub">Compare your page with up to five competitor pages. Find technical checks, optional features, content headings and structured data they have that your page does not.</div></div>
+ </div>
+ <div class="card">
+  <div class="paneltitle">1. Your website page</div>
+  <div class="formrow"><input id="compownurl" class="field grow" type="url" placeholder="https://yourwebsite.com/your-page" autocomplete="url"></div>
+  <div class="paneltitle" style="margin-top:16px">2. Competitor page URLs (up to five)</div>
+  <div class="formrow"><textarea id="compurls" class="field grow" rows="5" placeholder="https://competitor1.com/page&#10;https://competitor2.com/page&#10;https://competitor3.com/page"></textarea></div>
+  <div class="hint">Enter one page URL per line. Use equivalent pages/topics where possible, such as the same service or product page. The comparison reads public server-returned HTML from each URL.</div>
+  <div class="formrow"><button id="compbutton" class="btn" onclick="runCompetitor()">Compare my page with competitors</button><button class="btn secondary" onclick="clearCompetitorComparison()">Clear</button></div>
+  <div class="status" id="compstatus" aria-live="polite"></div>
+ </div>
+ <div id="compresult" class="hidden" style="margin-top:16px"></div>
+ <div class="notice" style="margin-top:15px"><b>How to interpret this report:</b> “Competitor has / your page lacks” means the feature was observed in the HTML snapshot of the competitor page and was missing, not passing, or not applicable on your page. Optional features are shown separately and are not automatically SEO requirements. Word count, schema presence and the internal audit score are not Google ranking guarantees.</div>
+</section>
 <section id="saved" class="page hidden"><div class="pagehead"><div><div class="eyebrow">YOUR LIBRARY</div><div class="h1">Saved Research</div><div class="sub">Your saved keyword lists and audit reports, stored in the local database.</div></div><button class="btn secondary" onclick="loadSaved()">Refresh</button></div><div class="card"><div id="savedlist" class="empty">Loading saved research…</div></div></section>
 <section id="trends" class="page hidden"><div class="pagehead"><div><div class="eyebrow">SEARCH INTEREST</div><div class="h1">Trends & Insights</div><div class="sub">Explore search-interest patterns using Google's public Trends interface.</div></div></div><div class="card"><div class="paneltitle">Explore Google Trends</div><div class="sub">Enter a topic to open a Google Trends exploration for your selected market. Trends data is normalized interest over time, not absolute search volume.</div><div class="formrow"><input id="trendq" class="field grow" placeholder="e.g. electric cars"><select id="trendcountry" class="field"><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><button class="btn" onclick="openTrends()">Explore trends ↗</button></div><div class="hint">Google Trends opens in a new tab. This app does not scrape or fabricate trend values.</div></div></section>
 <section id="traffic" class="page hidden">
@@ -237,7 +253,143 @@ function exportCSV(){
 }
 function download(data,name,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}async function saveKeywords(){if(!keywordData.length)return alert('No keyword data to save.');let q=document.getElementById('keywordq').value;let r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'keywords',label:'Keywords: '+q,query:q,batches_included:keywordBatch+1,keywords:keywordData})});if(r.ok){alert('Keyword research saved.');loadCounts()}}
 async function runAudit(){let url=document.getElementById('auditurl').value.trim();if(!url)return alert('Enter a website URL.');let s=document.getElementById('auditstatus');s.textContent='Fetching and analyzing page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'auditresult');s.textContent='Audit complete.';auditCount++;document.getElementById('m-audit').textContent=auditCount;}catch(e){s.textContent=e.message}}
-async function runCompetitor(){let url=document.getElementById('compurl').value.trim();if(!url)return alert('Enter a competitor URL.');let s=document.getElementById('compstatus');s.textContent='Analyzing competitor page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'compresult');s.textContent='Competitor page analysis complete.';}catch(e){s.textContent=e.message}}
+async function runCompetitor(){
+ const own=document.getElementById('compownurl').value.trim();
+ const raw=document.getElementById('compurls').value.trim();
+ const status=document.getElementById('compstatus');
+ const result=document.getElementById('compresult');
+ const button=document.getElementById('compbutton');
+ const competitors=raw.split(/[\\n,;]+/).map(x=>x.trim()).filter(Boolean);
+ if(!own){status.textContent='Enter your own page URL first.';return;}
+ if(!competitors.length){status.textContent='Enter at least one competitor page URL.';return;}
+ if(competitors.length>5){status.textContent='Compare up to five competitor page URLs at a time.';return;}
+ button.disabled=true;button.textContent='Comparing pages…';
+ result.classList.remove('hidden');
+ result.innerHTML='<div class="card"><div class="empty">Fetching your page and competitor pages in parallel, then comparing technical checks and optional features…</div></div>';
+ status.textContent='Analyzing '+(competitors.length+1)+' public pages…';
+ try{
+  const params=new URLSearchParams({url:own,competitors:competitors.join('\n')});
+  const response=await fetch('/api/competitor-compare?'+params.toString(),{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Competitor comparison failed.');
+  renderCompetitorComparison(data);
+  status.textContent='Comparison complete: your page and '+data.summary.competitors_analyzed+' competitor page(s) analyzed.';
+ }catch(error){
+  result.innerHTML='<div class="card"><div class="notice">'+esc(error.message||'Could not compare these pages.')+'</div></div>';
+  status.textContent=error.message||'Competitor comparison failed.';
+ }finally{
+  button.disabled=false;button.textContent='Compare my page with competitors';
+ }
+}
+function clearCompetitorComparison(){
+ document.getElementById('compownurl').value='';
+ document.getElementById('compurls').value='';
+ document.getElementById('compstatus').textContent='';
+ const result=document.getElementById('compresult');result.classList.add('hidden');result.innerHTML='';
+ competitorComparisonData=null;
+}
+let competitorComparisonData=null;
+function competitorValue(value){
+ if(value===null||value===undefined||value==='')return 'Not returned';
+ if(Array.isArray(value))return value.length?value.map(x=>typeof x==='object'?JSON.stringify(x):String(x)).join(' · '):'None';
+ if(typeof value==='object')return JSON.stringify(value);
+ return String(value);
+}
+function competitorStatus(status){
+ const labels={pass:'PASS',warning:'REVIEW',fail:'FAIL',not_applicable:'N/A',not_returned:'Not returned',info:'INFO'};
+ const cls=status==='pass'?'pass':status==='warning'||status==='fail'?'fail':'muted';
+ return '<span class="'+cls+'">'+esc(labels[status]||status||'Not returned')+'</span>';
+}
+function renderCompetitorComparison(data){
+ competitorComparisonData=data;
+ const peers=data.competitors||[];
+ const own=data.own_page||{};
+ const summary=data.summary||{};
+ const siteCards=[own,...peers].map((site,index)=>{
+  const title=index===0?'Your page':site.domain;
+  return '<div class="card"><div class="paneltitle">'+esc(title)+'</div>'+
+   '<div class="score">'+esc(site.score??'—')+'<span style="font-size:15px">/100</span></div>'+
+   '<div class="hint"><a href="'+esc(site.url)+'" target="_blank" rel="noopener noreferrer">'+esc(site.url)+'</a></div>'+
+   '<div class="hint">HTTP '+esc(site.status??'Not returned')+'</div></div>';
+ }).join('');
+ const gaps=data.technical_gaps||[];
+ const gapHtml=gaps.length?gaps.map(item=>
+  '<div class="check"><div style="min-width:0"><b>'+esc(item.name)+'</b>'+
+  '<div class="hint">Category: '+esc(item.category)+' · Your page: '+esc(item.your_status)+'</div>'+
+  '<div class="hint">Your evidence: '+esc(item.your_evidence)+'</div>'+
+  (item.your_advice?'<div class="hint">Suggested review: '+esc(item.your_advice)+'</div>':'')+
+  '<div class="hint"><b>Competitor pages passing this check:</b> '+(item.competitors_with_pass||[]).map(x=>'<a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.domain)+'</a> — '+esc(x.evidence)).join(' · ')+'</div>'+
+  '</div><div class="fail">GAP</div></div>'
+ ).join(''):'<div class="empty">No technical check gaps were found against the analyzed competitor pages. Review optional and content comparisons below as well.</div>';
+ const optional=(data.optional_comparisons||[]);
+ const optionalHtml=optional.length?'<div class="tablewrap"><table><thead><tr><th>Optional observation</th><th>Your page</th>'+peers.map(x=>'<th>'+esc(x.domain)+'</th>').join('')+'</tr></thead><tbody>'+
+  optional.map(item=>{
+   const peerCells=peers.map(site=>{
+    const value=(item.competitors||[]).find(x=>x.domain===site.domain);
+    return '<td>'+(value?competitorStatus(value.status)+'<div class="hint">'+esc(value.evidence)+'</div>':'Not observed')+'</td>';
+   }).join('');
+   return '<tr><td><b>'+esc(item.name)+'</b>'+(item.competitor_only?'<div class="hint">Observed on competitor page(s), not observed on yours.</div>':'')+'</td>'+
+    '<td>'+(item.yours_present?'<div class="hint">'+esc(item.your_evidence)+'</div>':'<span class="muted">Not observed</span>')+'</td>'+peerCells+'</tr>';
+  }).join('')+'</tbody></table></div>':'<div class="empty">No additional observations were returned.</div>';
+ const contentGaps=data.content_gaps||[];
+ const contentHtml=contentGaps.length?contentGaps.map(item=>
+  '<div class="check"><div style="min-width:0"><b>'+esc(item.competitor)+' content structure</b>'+
+  '<div class="hint">H2/H3 headings found on competitor but not on your page:</div>'+
+  ((item.headings_missing_on_yours||[]).length?'<ul>'+item.headings_missing_on_yours.map(x=>'<li><b>'+esc(x.level)+':</b> '+esc(x.text)+'</li>').join('')+'</ul>':'<div class="hint">No unique H2/H3 headings detected.</div>')+
+  '<div class="hint">Schema types detected on competitor but not on your page: '+esc((item.schema_types_missing_on_yours||[]).join(', ')||'None')+'</div>'+
+  '</div><div class="muted">CONTENT</div></div>'
+ ).join(''):'<div class="empty">No competitor-only headings or schema types were detected from the returned HTML.</div>';
+ const checkRows=(data.check_comparison||[]).map(item=>{
+  const peerCells=peers.map(site=>{
+   const x=(item.competitors||[]).find(v=>v.domain===site.domain);
+   return '<td>'+(x?competitorStatus(x.status)+'<div class="hint">'+esc(x.evidence)+'</div>':'Not returned')+'</td>';
+  }).join('');
+  return '<tr><td><b>'+esc(item.name)+'</b><div class="hint">'+esc(item.category)+'</div></td>'+
+   '<td>'+competitorStatus(item.yours.status)+'<div class="hint">'+esc(item.yours.evidence)+'</div>'+
+   (item.yours.advice?'<div class="hint">Action: '+esc(item.yours.advice)+'</div>':'')+
+   (item.optional_on_yours?'<div class="hint">Not applicable on your page; review whether it is relevant.</div>':'')+'</td>'+peerCells+'</tr>';
+ }).join('');
+ const fieldRows=(data.field_comparison||[]).map(item=>
+  '<tr><td><b>'+esc(item.name)+'</b></td><td>'+esc(competitorValue(item.yours))+'</td>'+
+  (item.competitors||[]).map(site=>'<td>'+esc(competitorValue(site.value))+'</td>').join('')+'</tr>'
+ ).join('');
+ const failed=(data.failed_competitors||[]).length?'<div class="notice"><b>Some competitor pages could not be fetched:</b> '+data.failed_competitors.map(x=>esc(x.url)+': '+esc(x.error)).join(' · ')+'</div>':'';
+ const cards='<div class="grid" style="margin-bottom:15px">'+
+  '<div class="card"><div class="metric">'+esc(summary.technical_gaps||0)+'</div><div class="metriclabel">Technical gaps vs competitors</div></div>'+
+  '<div class="card"><div class="metric">'+esc(summary.optional_comparisons||0)+'</div><div class="metriclabel">Optional observations compared</div></div>'+
+  '<div class="card"><div class="metric">'+esc(summary.content_gap_pages||0)+'</div><div class="metriclabel">Pages with content differences</div></div>'+
+  '<div class="card"><div class="metric">'+esc(summary.competitors_analyzed||0)+'</div><div class="metriclabel">Competitors analyzed</div></div></div>';
+ const head='<div class="grid" style="margin-bottom:15px">'+siteCards+'</div>';
+ const compareTable='<div class="card" style="margin-top:15px"><div class="paneltitle">All technical checks — side-by-side</div><div class="sub">Includes passed, review, failed and not-applicable checks from every analyzed page.</div><div class="tablewrap"><table><thead><tr><th>Check</th><th>Your page</th>'+peers.map(x=>'<th>'+esc(x.domain)+'</th>').join('')+'</tr></thead><tbody>'+checkRows+'</tbody></table></div></div>';
+ const fieldsTable='<div class="card" style="margin-top:15px"><div class="paneltitle">Page details and SEO signals</div><div class="sub">Raw values extracted from the HTML returned by each website.</div><div class="tablewrap"><table><thead><tr><th>Field</th><th>Your page</th>'+peers.map(x=>'<th>'+esc(x.domain)+'</th>').join('')+'</tr></thead><tbody>'+fieldRows+'</tbody></table></div></div>';
+ const output=
+  cards+head+failed+
+  '<div class="card"><div class="paneltitle">What competitors have that your page lacks</div><div class="sub">These are observed differences, not guaranteed ranking factors. Prioritize relevance and user value.</div>'+gapHtml+'</div>'+
+  '<div class="card" style="margin-top:15px"><div class="paneltitle">Content and topic coverage gaps</div><div class="sub">Unique competitor H2/H3 headings and schema types not detected on your page. Treat them as topic ideas to assess, not text to copy.</div>'+contentHtml+'</div>'+
+  '<div class="card" style="margin-top:15px"><div class="paneltitle">Optional features and extra observations</div><div class="sub">Examples include canonical tags, JSON-LD, hreflang, robots.txt, sitemap signals and additional page observations. These are not all mandatory.</div>'+optionalHtml+'</div>'+
+  compareTable+fieldsTable+
+  '<div class="notice" style="margin-top:15px"><b>Comparison limits:</b> '+esc(data.score_note)+' '+esc(data.audit_scope)+'</div>'+
+  '<div class="formrow" style="margin-top:12px"><button class="btn secondary" onclick="exportCompetitorComparison()">Export comparison CSV</button></div>';
+ document.getElementById('compresult').innerHTML=output;
+}
+function exportCompetitorComparison(){
+ if(!competitorComparisonData){document.getElementById('compstatus').textContent='Run a comparison first.';return;}
+ const data=competitorComparisonData,peers=data.competitors||[];
+ const rows=[['Section','Check / field','Your page',...peers.map(x=>x.domain)]];
+ (data.check_comparison||[]).forEach(item=>{
+  rows.push(['Technical check',item.name,item.yours.status+' — '+item.yours.evidence,...peers.map(site=>{
+   const x=(item.competitors||[]).find(v=>v.domain===site.domain);
+   return x?x.status+' — '+x.evidence:'Not returned';
+  })]);
+ });
+ (data.field_comparison||[]).forEach(item=>{
+  rows.push(['Page detail',item.name,competitorValue(item.yours),...peers.map(site=>{
+   const x=(item.competitors||[]).find(v=>v.domain===site.domain);return x?competitorValue(x.value):'Not returned';
+  })]);
+ });
+ const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ download(csv,'competitor-seo-comparison.csv','text/csv;charset=utf-8;');
+}
 function showAudit(d,id){
  let el=document.getElementById(id);
  el.classList.remove('hidden');
