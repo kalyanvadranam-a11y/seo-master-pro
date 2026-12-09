@@ -62,7 +62,7 @@ jobs:
             --data-urlencode "q=seo audit" --data-urlencode "country=in" \
             --data-urlencode "language=en" --data-urlencode "limit=40" --data-urlencode "batch=1" \
             "$BASE/api/keywords" 2>/tmp/keyword-next.err)
-          KEYWORD_OK=$(python -c 'import json,re; a=json.load(open("/tmp/keywords-first.json")); b=json.load(open("/tmp/keywords-next.json")); good=lambda d,n: d.get("ok",True) is True and d.get("batch")==n and all({"seo","audit"}.issubset(set(re.findall(r"[a-z0-9]+",str(x.get("keyword","")).lower()))) and x.get("volume") is None and x.get("difficulty") is None and x.get("volume_label")=="Provider not connected" and x.get("difficulty_label")=="Provider not connected" for x in d.get("keywords",[])); print(1 if good(a,0) and good(b,1) else 0)' 2>/dev/null || echo 0)
+          KEYWORD_OK=$(python -c 'import json,re; a=json.load(open("/tmp/keywords-first.json")); b=json.load(open("/tmp/keywords-next.json")); good=lambda d,n: d.get("ok",True) is True and d.get("batch")==n and len(d.get("keywords",[]))>0 and all({"seo","audit"}.issubset(set(re.findall(r"[a-z0-9]+",str(x.get("keyword","")).lower()))) and x.get("volume") is None and x.get("difficulty") is None and x.get("volume_label")=="Provider not connected" and x.get("difficulty_label")=="Provider not connected" for x in d.get("keywords",[])); print(1 if good(a,0) and good(b,1) else 0)' 2>/dev/null || echo 0)
           echo "Keyword batch 1: HTTP $KEYWORD_FIRST_CODE; batch 2: HTTP $KEYWORD_NEXT_CODE; relevance/metric labels: $KEYWORD_OK"
           echo "Keyword first-batch response: $(head -c 900 /tmp/keywords-first.json 2>/dev/null)"
           echo "Keyword next-batch response: $(head -c 900 /tmp/keywords-next.json 2>/dev/null)"
