@@ -3896,166 +3896,144 @@ def public_backlink_lookup(url: str, limit: int = 100):
     return result
 
 
-class DailyBacklinkRequest(BaseModel):
+class CrawlyBacklinkScanRequest(BaseModel):
     site_url: str
-    client_date: str = ''
+    api_key: str
+    previous_snapshot: list[dict] = []
 
 
-_DATAFORSEO_DAILY_CACHE = {}
-_DATAFORSEO_DAILY_CACHE_TTL = 1800
-
-
-@app.post('/api/backlinks/dataforseo/daily')
-def daily_backlink_changes(request: DailyBacklinkRequest):
-    """Return DataForSEO's daily new/lost backlink and referring-domain time series."""
+@app.post('/api/backlinks/crawly/scan')
+def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
+    """Fetch Crawly's free public backlink profile and compare with the browser's previous snapshot."""
     try:
         domain = normalize_site_domain(request.site_url)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
-    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
-    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
-    if not login or not password:
-        raise HTTPException(
-            503,
-            'Daily backlink tracking needs DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in the Render service Environment.'
-        )
+    api_key = (request.api_key or '').strip()
+    if not api_key or len(api_key) > 256:
+        raise HTTPException(400, 'Enter your free Crawly API key. No DataForSEO account or paid balance is used.')
 
-    today_text = (request.client_date or '').strip()
-    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', today_text):
-        today_text = date.today().isoformat()
+    api_url = 'https://www.getcrawly.com/api/v1/backlinks?' + urlencode({'domain': domain})
+    req = Request(api_url, headers={
+        'Authorization': 'Bearer ' + api_key,
+        'Accept': 'application/json',
+        'User-Agent': 'SEO-Master-Pro/1.4 (free backlink snapshot monitor)'
+    })
     try:
-        requested_day = datetime.strptime(today_text, '%Y-%m-%d').date()
-    except ValueError:
-        raise HTTPException(400, 'The requested date is invalid.')
-
-    cache_key = (domain, today_text)
-    now_ts = datetime.now(timezone.utc).timestamp()
-    cached = _DATAFORSEO_DAILY_CACHE.get(cache_key)
-    if cached and now_ts - cached['cached_at'] < _DATAFORSEO_DAILY_CACHE_TTL:
-        data = dict(cached['data'])
-        data['cached'] = True
-        return data
-
-    date_from = (requested_day - timedelta(days=29)).isoformat()
-    payload = [{
-        'target': domain,
-        'date_from': date_from,
-        'date_to': today_text,
-        'group_range': 'day',
-        'include_subdomains': True
-    }]
-    credentials = __import__('base64').b64encode(
-        (login + ':' + password).encode('utf-8')
-    ).decode('ascii')
-    req = Request(
-        'https://api.dataforseo.com/v3/backlinks/timeseries_new_lost_summary/live',
-        data=json.dumps(payload).encode('utf-8'),
-        headers={
-            'Authorization': 'Basic ' + credentials,
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'User-Agent': 'SEO-Master-Pro/1.3'
-        },
-        method='POST'
-    )
-    try:
-        with urlopen(req, timeout=45) as response:
-            api_data = json.loads(response.read(3_000_000).decode('utf-8', 'replace'))
+        with urlopen(req, timeout=30) as response:
+            payload = json.loads(response.read(5_000_000).decode('utf-8', 'replace'))
     except HTTPError as exc:
+        if exc.code == 401:
+            raise HTTPException(401, 'Crawly rejected the API key. Generate or copy the free key from https://www.getcrawly.com/api.')
+        if exc.code == 429:
+            raise HTTPException(429, 'Crawly free API limit reached (100 requests per day). Try again after the quota resets.')
         detail = ''
-        provider_status_code = None
         try:
-            error_data = json.loads(exc.read(20000).decode('utf-8', 'replace'))
-            provider_status_code = error_data.get('status_code')
-            detail = str(error_data.get('status_message') or (error_data.get('error') or {}).get('message') or '')
+            body = json.loads(exc.read(20000).decode('utf-8', 'replace'))
+            detail = str(body.get('error') or body.get('message') or '') if isinstance(body, dict) else ''
         except Exception:
             pass
-        provider_detail = (' Provider response: ' + detail[:220]) if detail else ''
-        if provider_status_code == 40104 or 'verify your account before using the api' in detail.lower():
-            raise HTTPException(
-                403,
-                'DataForSEO account verification is required before API use. Sign in at https://app.dataforseo.com/ and complete the email and/or phone verification prompts in your user panel. No code or Render credential change is needed for this verification error.'
-            )
-        if exc.code == 401:
-            raise HTTPException(
-                502,
-                'DataForSEO returned HTTP 401 Unauthorized. The API login/password pair in Render was not accepted. Use the API Login and API Password from DataForSEO Dashboard > API Access, not your normal dashboard sign-in password. Update DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render Environment.' + provider_detail
-            )
-        if exc.code == 403:
-            raise HTTPException(
-                502,
-                'DataForSEO returned HTTP 403 Forbidden. This is an API access denial. Check the DataForSEO account/API access restrictions and the Backlinks API entitlement.' + provider_detail
-            )
-        if exc.code == 402:
-            raise HTTPException(402, 'DataForSEO requires an active balance or paid account access for this backlinks request.')
-        if exc.code == 429:
-            raise HTTPException(429, 'DataForSEO rate limit reached. Wait before requesting daily backlink data again.')
-        raise HTTPException(502, 'DataForSEO returned HTTP ' + str(exc.code) + (': ' + detail[:220] if detail else '.'))
+        raise HTTPException(502, 'Crawly returned HTTP ' + str(exc.code) + (': ' + detail[:180] if detail else '.'))
     except (URLError, TimeoutError, socket.timeout):
-        raise HTTPException(502, 'Could not reach DataForSEO. Try the daily backlink check again.')
+        raise HTTPException(502, 'Could not reach Crawly. Try the free backlink scan again.')
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(502, 'DataForSEO returned an unreadable response.')
+        raise HTTPException(502, 'Crawly returned an unreadable response.')
 
-    if not isinstance(api_data, dict):
-        raise HTTPException(502, 'DataForSEO returned an unexpected response.')
-    if api_data.get('status_code') != 20000:
-        status_message = str(api_data.get('status_message') or 'DataForSEO request was rejected.')
-        raise HTTPException(502, 'DataForSEO error: ' + status_message[:260])
+    if not isinstance(payload, dict):
+        raise HTTPException(502, 'Crawly returned an unexpected response.')
+    if payload.get('error'):
+        raise HTTPException(502, 'Crawly error: ' + str(payload.get('error'))[:220])
 
-    tasks = api_data.get('tasks') or []
-    task = tasks[0] if tasks and isinstance(tasks[0], dict) else {}
-    if task.get('status_code') != 20000:
-        task_message = str(task.get('status_message') or api_data.get('status_message') or 'No successful DataForSEO task was returned.')
-        raise HTTPException(502, 'DataForSEO task failed: ' + task_message[:260])
-    results = task.get('result') or []
-    result = results[0] if results and isinstance(results[0], dict) else {}
-    if not result:
-        raise HTTPException(502, 'DataForSEO did not return daily backlink time-series data for this domain.')
+    summary = payload.get('summary') if isinstance(payload.get('summary'), dict) else {}
+    backlink_block = payload.get('backlinks') if isinstance(payload.get('backlinks'), dict) else {}
+    raw_rows = backlink_block.get('backlinks') or []
+    if not isinstance(raw_rows, list):
+        raise HTTPException(502, 'Crawly did not return a usable backlink list.')
 
-    items = []
-    for item in result.get('items') or []:
-        if not isinstance(item, dict):
+    current = {}
+    for row in raw_rows[:10000]:
+        if not isinstance(row, dict):
             continue
-        stamp = str(item.get('date') or '')
-        items.append({
-            'date': stamp[:10],
-            'new_backlinks': int(item.get('new_backlinks') or 0),
-            'lost_backlinks': int(item.get('lost_backlinks') or 0),
-            'new_referring_domains': int(item.get('new_referring_domains') or 0),
-            'lost_referring_domains': int(item.get('lost_referring_domains') or 0),
-            'new_referring_main_domains': int(item.get('new_referring_main_domains') or 0),
-            'lost_referring_main_domains': int(item.get('lost_referring_main_domains') or 0)
-        })
-    items.sort(key=lambda item: item['date'])
-    today_item = next((item for item in items if item['date'] == today_text), None)
-    try:
-        cost_usd = float(api_data.get('cost') or task.get('cost') or 0)
-    except (TypeError, ValueError):
-        cost_usd = None
+        source_domain = str(row.get('source_domain') or '').strip().lower().rstrip('.')
+        if not source_domain or not re.fullmatch(r'(?=.{1,253}$)[a-z0-9.-]+', source_domain):
+            continue
+        try:
+            link_count = max(0, int(row.get('link_count') or 0))
+        except (TypeError, ValueError):
+            link_count = 0
+        current[source_domain] = link_count
 
-    response_data = {
+    previous = {}
+    for row in (request.previous_snapshot or [])[:10000]:
+        if not isinstance(row, dict):
+            continue
+        source_domain = str(row.get('source_domain') or '').strip().lower().rstrip('.')
+        if not source_domain or not re.fullmatch(r'(?=.{1,253}$)[a-z0-9.-]+', source_domain):
+            continue
+        try:
+            link_count = max(0, int(row.get('link_count') or 0))
+        except (TypeError, ValueError):
+            continue
+        previous[source_domain] = link_count
+
+    has_baseline = bool(previous)
+    new_domains = sorted(set(current) - set(previous)) if has_baseline else []
+    lost_domains = sorted(set(previous) - set(current)) if has_baseline else []
+    increased_links = 0
+    decreased_links = 0
+    changes = []
+    if has_baseline:
+        for source_domain in sorted(set(current) | set(previous)):
+            before = previous.get(source_domain, 0)
+            after = current.get(source_domain, 0)
+            delta = after - before
+            if delta:
+                increased_links += max(0, delta)
+                decreased_links += max(0, -delta)
+                changes.append({
+                    'source_domain': source_domain,
+                    'previous_link_count': before,
+                    'current_link_count': after,
+                    'change': delta,
+                    'change_type': 'increased' if delta > 0 else 'decreased'
+                })
+
+    try:
+        total_links = int(summary.get('total_links') if summary.get('total_links') is not None else backlink_block.get('total') or sum(current.values()))
+    except (TypeError, ValueError):
+        total_links = sum(current.values())
+    try:
+        referring_domains = int(summary.get('referring_domains') if summary.get('referring_domains') is not None else len(current))
+    except (TypeError, ValueError):
+        referring_domains = len(current)
+
+    rows = [
+        {'source_domain': source_domain, 'link_count': link_count}
+        for source_domain, link_count in sorted(current.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    changes.sort(key=lambda item: (abs(item['change']), item['source_domain']), reverse=True)
+    return {
         'ok': True,
         'target': domain,
-        'provider': 'DataForSEO Backlinks API',
-        'today': today_text,
-        'date_from': date_from,
-        'date_to': today_text,
-        'today_available': today_item is not None,
-        'new_backlinks_today': today_item['new_backlinks'] if today_item else None,
-        'lost_backlinks_today': today_item['lost_backlinks'] if today_item else None,
-        'net_backlinks_today': (today_item['new_backlinks'] - today_item['lost_backlinks']) if today_item else None,
-        'new_referring_domains_today': today_item['new_referring_domains'] if today_item else None,
-        'lost_referring_domains_today': today_item['lost_referring_domains'] if today_item else None,
-        'daily_items': items,
-        'days_returned': len(items),
-        'provider_cost_usd': cost_usd,
-        'cached': False,
-        'timezone_note': 'DataForSEO returns daily buckets using UTC dates. The requested date is the calendar date sent by the browser.',
-        'count_note': 'New/lost counts describe changes detected in DataForSEO’s backlink index, not a guaranteed timestamp for when a publisher first placed or removed a link. Today’s bucket may be incomplete.'
+        'provider': 'Crawly Free Backlink API',
+        'is_free': True,
+        'is_baseline': not has_baseline,
+        'total_links': total_links,
+        'referring_domains': referring_domains,
+        'rows_returned': len(rows),
+        'rows': rows[:1000],
+        'snapshot': [{'source_domain': key, 'link_count': value} for key, value in current.items()],
+        'new_referring_domains_since_previous_scan': len(new_domains) if has_baseline else None,
+        'lost_referring_domains_since_previous_scan': len(lost_domains) if has_baseline else None,
+        'increased_links_reported_since_previous_scan': increased_links if has_baseline else None,
+        'decreased_links_reported_since_previous_scan': decreased_links if has_baseline else None,
+        'new_domains': new_domains[:500],
+        'lost_domains': lost_domains[:500],
+        'changes': changes[:500],
+        'scanned_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'note': 'Free provider snapshot comparison. Crawly reports per-referring-domain link counts, not individual source-page URLs or link discovery/removal timestamps. Changes are differences between two Crawly index snapshots, not proof that links were created or removed on this calendar date. The first scan only creates the baseline.'
     }
-    _DATAFORSEO_DAILY_CACHE[cache_key] = {'cached_at': now_ts, 'data': response_data}
-    return response_data
 
 
 def _validate_public_backlink_target(value: str) -> str:
@@ -5897,12 +5875,13 @@ def provider_status():
             'note': 'Google Custom Search JSON API is available only to existing customers and is scheduled to end on 2027-01-01. Existing users may configure GOOGLE_CSE_API_KEY and GOOGLE_CSE_ID; otherwise configure SERPAPI_API_KEY for Google results inside the app. Without either, free public search is used and direct Google query links are shown.'
         },
         'backlinks': {
-            'public_provider': 'OpenPageScore / Common Crawl',
+            'public_provider': 'OpenPageScore / Common Crawl (no key) and Crawly Free API (free key, 100 requests/day)',
             'verified_site_provider': 'Bing Webmaster Tools API',
-            'note': 'Free link graph and verified-site data do not equal a complete commercial live backlink index.'
+            'note': 'Free provider snapshots can be compared between scans, but they do not guarantee exact calendar-day link creation/removal times or a complete commercial live backlink index.'
         },
-        'dataforseo_enabled': bool((os.environ.get('DATAFORSEO_LOGIN') or '').strip() and (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()),
-        'paid_data_requests_enabled': bool((os.environ.get('DATAFORSEO_LOGIN') or '').strip() and (os.environ.get('DATAFORSEO_PASSWORD') or '').strip())
+        'crawly_free_enabled': True,
+        'dataforseo_enabled': False,
+        'paid_data_requests_enabled': False
     }
 
 
