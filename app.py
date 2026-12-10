@@ -5534,12 +5534,12 @@ def provider_status():
             'note': 'Phrase ideas only; not search-volume, CPC or difficulty metrics.'
         },
         'web_search': {
-            'default_provider': 'Google Programmable Search JSON API when configured; otherwise DuckDuckGo HTML/Lite (free)',
-            'fallback_provider': 'Bing public RSS search (free)',
+            'default_provider': 'Google results through an existing Programmable Search API or SerpApi key; otherwise free public search',
+            'fallback_provider': 'DuckDuckGo HTML/Lite, then Bing public RSS (free)',
             'google_cse_configured': bool((os.environ.get('GOOGLE_CSE_API_KEY') or '').strip() and (os.environ.get('GOOGLE_CSE_ID') or '').strip()),
             'optional_provider': 'SerpApi Google Search',
             'serpapi_configured': bool((os.environ.get('SERPAPI_API_KEY') or '').strip()),
-            'note': 'Configure GOOGLE_CSE_API_KEY and GOOGLE_CSE_ID for official Google results inside the app. Without Google or SerpApi credentials, free public search is used and direct Google query links are shown.'
+            'note': 'Google Custom Search JSON API is available only to existing customers and is scheduled to end on 2027-01-01. Existing users may configure GOOGLE_CSE_API_KEY and GOOGLE_CSE_ID; otherwise configure SERPAPI_API_KEY for Google results inside the app. Without either, free public search is used and direct Google query links are shown.'
         },
         'backlinks': {
             'public_provider': 'OpenPageScore / Common Crawl',
