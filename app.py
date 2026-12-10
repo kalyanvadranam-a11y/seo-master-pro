@@ -3964,12 +3964,19 @@ def daily_backlink_changes(request: DailyBacklinkRequest):
             api_data = json.loads(response.read(3_000_000).decode('utf-8', 'replace'))
     except HTTPError as exc:
         detail = ''
+        provider_status_code = None
         try:
             error_data = json.loads(exc.read(20000).decode('utf-8', 'replace'))
+            provider_status_code = error_data.get('status_code')
             detail = str(error_data.get('status_message') or (error_data.get('error') or {}).get('message') or '')
         except Exception:
             pass
         provider_detail = (' Provider response: ' + detail[:220]) if detail else ''
+        if provider_status_code == 40104 or 'verify your account before using the api' in detail.lower():
+            raise HTTPException(
+                403,
+                'DataForSEO account verification is required before API use. Sign in at https://app.dataforseo.com/ and complete the email and/or phone verification prompts in your user panel. No code or Render credential change is needed for this verification error.'
+            )
         if exc.code == 401:
             raise HTTPException(
                 502,
