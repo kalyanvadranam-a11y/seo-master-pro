@@ -6019,7 +6019,8 @@ def social_content_model_status():
     api_key = (os.environ.get('GEMINI_API_KEY') or '').strip()
     configured_raw = (os.environ.get('GEMINI_MODEL') or '').strip()
     configured = re.sub(r'[^a-zA-Z0-9._-]', '', configured_raw) if configured_raw else 'gemini-3.5-flash-lite'
-    if configured.startswith('gemini-2.5-'):
+    # Do not let stale Render settings select retired or unverified model IDs.
+    if configured not in ('gemini-3.5-flash-lite', 'gemini-3.8-flash'):
         configured = 'gemini-3.5-flash-lite'
     if not api_key:
         return {'ok': False, 'api_key_configured': False, 'configured_model': configured,
@@ -6027,12 +6028,9 @@ def social_content_model_status():
     available = _social_available_generate_models(api_key)
     # Gemini 2.5 Flash is retired for new users. Keep the current Flash-Lite
     # model first, then try current-generation multimodal models only.
-    preferred = ['gemini-3.5-flash-lite', 'gemini-3.8-flash',
-                 'gemini-3.5-flash', configured]
-    candidates = []
-    for name in preferred:
-        if name and (not available or name in available) and name not in candidates:
-            candidates.append(name)
+    # Interactions API model support must not be filtered using the older
+    # generateContent capability list returned by the legacy Models endpoint.
+    candidates = ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
     return {
         'ok': True,
         'api_key_configured': True,
@@ -6165,9 +6163,10 @@ async def social_content_generator(
     )
 
     configured_raw = (os.environ.get('GEMINI_MODEL') or '').strip()
-    model = re.sub(r'[^a-zA-Z0-9._-]', '', configured_raw) if configured_raw else 'gemini-3.5-flash-lite'
-    if not model or model.startswith('gemini-2.5-'):
-        model = 'gemini-3.5-flash-lite'
+    requested_model = re.sub(r'[^a-zA-Z0-9._-]', '', configured_raw) if configured_raw else ''
+    supported_models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+    # Keep the Flash-Lite model first and ignore stale/unknown Render overrides.
+    model = requested_model if requested_model in supported_models else supported_models[0]
     encoded = __import__('base64').b64encode(raw).decode('ascii')
     media_type = 'image' if expected_mime.startswith('image/') else 'video'
     input_blocks = [
@@ -6226,20 +6225,10 @@ async def social_content_generator(
         ]
     }
 
-    # Prefer Google's current Flash-Lite model; never call the retired 2.5 model.
-    available_models = _social_available_generate_models(api_key)
-    # Always try the current Flash-Lite multimodal model first. An old
-    # Render GEMINI_MODEL override must not send every request to a busy model.
-    fallback_order = ['gemini-3.5-flash-lite', 'gemini-3.8-flash',
-                      'gemini-3.5-flash', model]
-    model_candidates = []
-    for candidate_model in fallback_order:
-        if candidate_model not in model_candidates and (
-            not available_models or candidate_model in available_models
-        ):
-            model_candidates.append(candidate_model)
-    if not model_candidates:
-        model_candidates = [model]
+    # Use models verified for the current Interactions API, not a legacy
+    # generateContent-only model list. Never fall back to retired Gemini 2.5.
+    fallback_order = supported_models
+    model_candidates = list(dict.fromkeys(fallback_order))
 
     model_response = None
     model_used = None
@@ -6248,8 +6237,8 @@ async def social_content_generator(
     last_detail = ''
     endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions'
     for model_index, candidate_model in enumerate(model_candidates):
-        # A short exponential backoff helps with temporary 503 serving pressure.
-        attempts_for_model = 3 if model_index == 0 else 1
+        # Retry each supported model briefly before moving to the next one.
+        attempts_for_model = 3
         model_succeeded = False
         for attempt_index in range(attempts_for_model):
             payload = {
@@ -6307,7 +6296,7 @@ async def social_content_generator(
                         'Gemini API quota or rate limit reached. Check Google AI Studio usage and project limits; changing models may not fix a project-wide quota.'
                     )
                 attempts_log.append(candidate_model + ' (HTTP ' + str(exc.code) + ')')
-                if exc.code == 503 and attempt_index + 1 < attempts_for_model:
+                if exc.code in (500, 502, 503, 504) and attempt_index + 1 < attempts_for_model:
                     __import__('time').sleep(1 if attempt_index == 0 else 3)
                     continue
                 if exc.code not in (404, 500, 502, 503, 504):
