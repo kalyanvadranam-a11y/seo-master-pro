@@ -4166,9 +4166,48 @@ def _bing_rss_search(query: str, limit: int = 10):
 
 
 def _search_organic_web(query: str, country: str = 'India', limit: int = 10):
-    """Use an optional SerpApi key first; otherwise use free keyless public search."""
+    """Use official Google Programmable Search or optional SerpApi, then free public fallbacks."""
+    google_key = (os.environ.get('GOOGLE_CSE_API_KEY') or '').strip()
+    google_cx = (os.environ.get('GOOGLE_CSE_ID') or '').strip()
+    google_error = None
+    if google_key and google_cx:
+        params = {
+            'key': google_key, 'cx': google_cx,
+            'q': str(query or '')[:700],
+            'num': max(1, min(limit, 10)),
+            'gl': _SEARCH_COUNTRY_CODES.get(country, 'in')
+        }
+        request = Request(
+            'https://www.googleapis.com/customsearch/v1?' + urlencode(params),
+            headers={'Accept': 'application/json', 'User-Agent': 'SEO-Master-Pro/1.0'}
+        )
+        try:
+            with urlopen(request, timeout=18) as response:
+                payload = json.loads(response.read(3_000_000).decode('utf-8'))
+            results, seen = [], set()
+            for item in (payload.get('items') or []):
+                if not isinstance(item, dict):
+                    continue
+                url = _normalize_search_result_url(item.get('link'))
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                results.append({
+                    'title': str(item.get('title') or urlparse(url).hostname or 'Website')[:300],
+                    'url': url,
+                    'description': str(item.get('snippet') or '')[:1200],
+                    'type': 'organic'
+                })
+                if len(results) >= max(1, min(limit, 10)):
+                    break
+            if results:
+                return results, 'Google Programmable Search API', 'Google results fetched through the official Programmable Search JSON API. Usage limits and billing depend on the Google project configuration.'
+            google_error = 'Google Programmable Search returned no results; using the next available search provider.'
+        except (HTTPError, URLError, TimeoutError, socket.timeout, json.JSONDecodeError, UnicodeDecodeError):
+            google_error = 'Google Programmable Search could not be reached; using the next available search provider.'
+
     api_key = (os.environ.get('SERPAPI_API_KEY') or '').strip()
-    serp_error = None
+    serp_error = google_error
     if api_key:
         params = {
             'engine': 'google', 'q': str(query or '')[:700], 'api_key': api_key,
@@ -5495,11 +5534,12 @@ def provider_status():
             'note': 'Phrase ideas only; not search-volume, CPC or difficulty metrics.'
         },
         'web_search': {
-            'default_provider': 'DuckDuckGo HTML/Lite public search (free)',
+            'default_provider': 'Google Programmable Search JSON API when configured; otherwise DuckDuckGo HTML/Lite (free)',
             'fallback_provider': 'Bing public RSS search (free)',
+            'google_cse_configured': bool((os.environ.get('GOOGLE_CSE_API_KEY') or '').strip() and (os.environ.get('GOOGLE_CSE_ID') or '').strip()),
             'optional_provider': 'SerpApi Google Search',
             'serpapi_configured': bool((os.environ.get('SERPAPI_API_KEY') or '').strip()),
-            'note': 'SerpApi usage is controlled by the plan attached to the owner-provided key.'
+            'note': 'Configure GOOGLE_CSE_API_KEY and GOOGLE_CSE_ID for official Google results inside the app. Without Google or SerpApi credentials, free public search is used and direct Google query links are shown.'
         },
         'backlinks': {
             'public_provider': 'OpenPageScore / Common Crawl',
