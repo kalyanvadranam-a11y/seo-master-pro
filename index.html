@@ -129,6 +129,25 @@
  </div>
  <div id="compresult" class="hidden" style="margin-top:16px"></div>
  <div class="notice" style="margin-top:15px"><b>How to interpret this report:</b> “Competitor has / your page lacks” means the feature was observed in the HTML snapshot of the competitor page and was missing, not passing, or not applicable on your page. Optional features are shown separately and are not automatically SEO requirements. Word count, schema presence and the internal audit score are not Google ranking guarantees.</div>
+
+ <div class="card" style="margin-top:18px">
+  <div class="eyebrow">ADVANCED DOMAIN INTELLIGENCE</div>
+  <div class="paneltitle">Whole-domain SEO & content-gap explorer</div>
+  <div class="sub">Compare your whole website with up to three competitors. The crawler samples public sitemap and internal-link pages, then compares technical patterns and missing topic coverage.</div>
+  <div class="paneltitle" style="margin-top:16px">1. Your website domain</div>
+  <div class="formrow"><input id="domain-own-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"></div>
+  <div class="paneltitle" style="margin-top:14px">2. Competitor domains (up to three)</div>
+  <div class="formrow"><textarea id="domain-competitor-urls" class="field grow" rows="3" placeholder="https://competitor1.com&#10;https://competitor2.com&#10;https://competitor3.com"></textarea></div>
+  <div class="formrow" style="align-items:center;flex-wrap:wrap">
+   <label for="domain-max-pages" style="font-weight:650">Pages to sample per website</label>
+   <select id="domain-max-pages" class="field"><option value="10">10 pages</option><option value="15" selected>15 pages</option><option value="20">20 pages</option><option value="25">25 pages</option></select>
+   <button id="domain-compare-button" class="btn" onclick="runDomainIntelligence()">Analyze whole domains</button>
+   <button class="btn secondary" onclick="clearDomainIntelligence()">Clear</button>
+  </div>
+  <div id="domain-intelligence-status" class="status" aria-live="polite"></div>
+ </div>
+ <div id="domain-intelligence-results" class="hidden" style="margin-top:16px"></div>
+
 </section>
 <section id="saved" class="page hidden"><div class="pagehead"><div><div class="eyebrow">YOUR LIBRARY</div><div class="h1">Saved Research</div><div class="sub">Your saved keyword lists and audit reports, stored in the local database.</div></div><button class="btn secondary" onclick="loadSaved()">Refresh</button></div><div class="card"><div id="savedlist" class="empty">Loading saved research…</div></div></section>
 <section id="trends" class="page hidden"><div class="pagehead"><div><div class="eyebrow">SEARCH INTEREST</div><div class="h1">Trends & Insights</div><div class="sub">Explore search-interest patterns using Google's public Trends interface.</div></div></div><div class="card"><div class="paneltitle">Explore Google Trends</div><div class="sub">Enter a topic to open a Google Trends exploration for your selected market. Trends data is normalized interest over time, not absolute search volume.</div><div class="formrow"><input id="trendq" class="field grow" placeholder="e.g. electric cars"><select id="trendcountry" class="field"><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><button class="btn" onclick="openTrends()">Explore trends ↗</button></div><div class="hint">Google Trends opens in a new tab. This app does not scrape or fabricate trend values.</div></div></section>
@@ -1393,6 +1412,107 @@ function resetSocialMediaGenerator(){
  document.getElementById('socialmedia-new').disabled=true;
  document.getElementById('socialmedia-generate').textContent='Analyze media & generate SEO copy';
  document.getElementById('socialmedia-status').textContent='Ready for a new upload.';
+}
+
+
+let domainIntelligenceData=null;
+function renderDomainIntelligence(data){
+ domainIntelligenceData=data;
+ const sites=data.sites||[],own=sites[0]||{},peers=sites.slice(1),summary=data.summary||{};
+ const metrics=[
+  ['Your pages scanned',summary.own_pages_scanned||0],
+  ['Competitor pages scanned',summary.competitor_pages_scanned||0],
+  ['Topic gaps found',summary.topic_gaps_found||0],
+  ['Websites analyzed',summary.sites_analyzed||0]
+ ];
+ const metricHtml='<div class="grid" style="margin-bottom:15px">'+metrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const actionBar='<div class="formrow" style="margin-bottom:12px"><button class="btn secondary small" onclick="exportDomainIntelligence()">Export domain comparison CSV</button><button class="btn secondary small" onclick="saveDomainIntelligence()">Save report</button></div>';
+ const metricRows=sites.map(site=>{
+  const m=site.summary||{};
+  return '<tr><td><b>'+esc(site.domain)+'</b><div class="hint">'+esc(site.url)+'</div></td>'+
+   '<td>'+esc(m.pages_scanned||0)+' / '+esc(data.max_pages_per_site||0)+'</td>'+
+   '<td>'+esc(m.average_audit_score===null?'—':m.average_audit_score)+'/100</td>'+
+   '<td>'+esc(m.pages_missing_title||0)+'</td>'+
+   '<td>'+esc(m.pages_missing_meta_description||0)+'</td>'+
+   '<td>'+esc(m.pages_missing_h1||0)+'</td>'+
+   '<td>'+esc(m.duplicate_title_groups||0)+'</td>'+
+   '<td>'+esc(m.pages_noindex||0)+'</td>'+
+   '<td>'+esc(m.pages_with_schema||0)+'</td>'+
+   '<td>'+esc(m.total_words||0).toLocaleString()+'</td></tr>';
+ }).join('');
+ const metricsTable='<div class="card" style="margin-top:15px"><div class="paneltitle">Whole-domain technical comparison</div><div class="sub">Counts are based only on the pages sampled in this run. Scores are internal diagnostics, not Google scores.</div><div class="tablewrap"><table><thead><tr><th>Domain</th><th>Pages</th><th>Average audit</th><th>Missing titles</th><th>Missing descriptions</th><th>Missing H1</th><th>Duplicate title groups</th><th>Noindex pages</th><th>Pages with schema</th><th>Visible words</th></tr></thead><tbody>'+metricRows+'</tbody></table></div></div>';
+ const topicRows=(data.topic_gaps||[]).map(item=>{
+  const examples=(item.examples||[]).map(x=>'<div class="hint"><b>'+esc(x.domain)+'</b> · '+esc(x.evidence)+' · <a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">Open example page</a></div>').join('');
+  return '<tr><td><b>'+esc(item.topic)+'</b></td><td>'+esc((item.competitor_domains||[]).join(', '))+'</td><td>'+esc((item.evidence_levels||[]).join(', '))+'</td><td>'+examples+'</td></tr>';
+ }).join('');
+ const topicsTable='<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor content-topic gaps</div><div class="sub">These phrases appear in competitor page titles or headings but were not found in your sampled pages. They are content ideas, not verified ranking keywords.</div>'+(topicRows?'<div class="tablewrap"><table><thead><tr><th>Topic phrase</th><th>Competitor domains</th><th>Found in</th><th>Evidence</th></tr></thead><tbody>'+topicRows+'</tbody></table></div>':'<div class="empty">No competitor-only heading topics were found in this sample.</div>')+'</div>';
+ const pageRows=peers.flatMap(site=>(site.top_pages||[]).slice(0,5).map(p=>({domain:site.domain,page:p}))).map(x=>
+  '<tr><td>'+esc(x.domain)+'</td><td><a href="'+esc(x.page.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.page.url)+'</a></td><td>'+esc(x.page.title||'Missing title')+'</td><td>'+esc((x.page.h1||[]).join(' · ')||'No H1')+'</td><td>'+esc(x.page.word_count||0)+'</td><td>'+esc(x.page.score===null?'—':x.page.score)+'/100</td></tr>'
+ ).join('');
+ const pagesTable='<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor pages to inspect</div><div class="sub">Sampled competitor pages ordered by visible word count, H2 coverage and internal-link count. This is not a ranking or traffic order.</div>'+(pageRows?'<div class="tablewrap"><table><thead><tr><th>Domain</th><th>Page</th><th>SEO title</th><th>H1</th><th>Visible words</th><th>Audit diagnostic</th></tr></thead><tbody>'+pageRows+'</tbody></table></div>':'<div class="empty">No competitor pages were returned.</div>')+'</div>';
+ const recs=(data.recommendations||[]).map(x=>'<div class="check"><div>'+esc(x)+'</div></div>').join('');
+ const recBox='<div class="card" style="margin-top:15px"><div class="paneltitle">Recommended actions for your website</div>'+(recs||'<div class="empty">No specific actions were produced.</div>')+'</div>';
+ const siteFailures=sites.filter(x=>(x.failures||[]).length).map(site=>'<div class="hint"><b>'+esc(site.domain)+'</b>: '+(site.failures||[]).slice(0,3).map(x=>esc(x.url)+' — '+esc(x.error)).join(' · ')+'</div>').join('');
+ const limitations='<div class="notice" style="margin-top:15px"><b>Data limits:</b> '+esc((data.limitations||[]).join(' '))+'</div>';
+ const failureBox=siteFailures?'<div class="card" style="margin-top:15px"><div class="paneltitle">Pages that could not be fetched</div>'+siteFailures+'</div>':'';
+ document.getElementById('domain-intelligence-results').innerHTML=actionBar+metricHtml+metricsTable+topicsTable+pagesTable+recBox+failureBox+limitations;
+ document.getElementById('domain-intelligence-results').classList.remove('hidden');
+}
+async function runDomainIntelligence(){
+ const own=document.getElementById('domain-own-url').value.trim();
+ const raw=document.getElementById('domain-competitor-urls').value.trim();
+ const status=document.getElementById('domain-intelligence-status');
+ const button=document.getElementById('domain-compare-button');
+ const competitors=raw.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
+ if(!own){status.textContent='Enter your own website domain first.';return;}
+ if(!competitors.length){status.textContent='Enter at least one competitor domain.';return;}
+ if(competitors.length>3){status.textContent='Compare up to three competitor domains.';return;}
+ button.disabled=true;button.textContent='Crawling whole websites…';
+ status.textContent='Checking sitemaps, then sampling public HTML pages from each site. Large or slow websites may take longer.';
+ document.getElementById('domain-intelligence-results').classList.add('hidden');
+ document.getElementById('domain-intelligence-results').innerHTML='<div class="card"><div class="empty">Crawling up to '+document.getElementById('domain-max-pages').value+' pages per website…</div></div>';
+ try{
+  const params=new URLSearchParams({url:own,competitors:competitors.join('\n'),max_pages:document.getElementById('domain-max-pages').value});
+  const response=await fetch('/api/domain-intelligence?'+params.toString(),{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Domain comparison failed.');
+  renderDomainIntelligence(data);
+  status.textContent='Complete: analyzed '+data.summary.sites_analyzed+' website(s) and '+data.summary.own_pages_scanned+' of your pages.';
+ }catch(error){
+  document.getElementById('domain-intelligence-results').innerHTML='<div class="card"><div class="notice">'+esc(error.message||'Could not compare domains.')+'</div></div>';
+  document.getElementById('domain-intelligence-results').classList.remove('hidden');
+  status.textContent=error.message||'Domain comparison failed.';
+ }finally{button.disabled=false;button.textContent='Analyze whole domains';}
+}
+function clearDomainIntelligence(){
+ document.getElementById('domain-own-url').value='';
+ document.getElementById('domain-competitor-urls').value='';
+ document.getElementById('domain-intelligence-status').textContent='';
+ document.getElementById('domain-intelligence-results').classList.add('hidden');
+ document.getElementById('domain-intelligence-results').innerHTML='';
+ domainIntelligenceData=null;
+}
+function exportDomainIntelligence(){
+ if(!domainIntelligenceData){document.getElementById('domain-intelligence-status').textContent='Analyze domains first.';return;}
+ const rows=[['Type','Domain','Page URL','Title or Topic','H1 or Evidence','Metric']];
+ (domainIntelligenceData.sites||[]).forEach(site=>{
+  const m=site.summary||{};
+  rows.push(['Domain summary',site.domain,'','Average audit score', '',m.average_audit_score]);
+  (site.pages||[]).forEach(page=>rows.push(['Scanned page',site.domain,page.url,page.title,(page.h1||[]).join(' | '),page.word_count]));
+ });
+ (domainIntelligenceData.topic_gaps||[]).forEach(item=>{
+  rows.push(['Content gap',(item.competitor_domains||[]).join(' | '),'',item.topic,(item.evidence_levels||[]).join(' | '),item.competitor_domain_count]);
+ });
+ const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
+ download('\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\r\n'),'domain-competitor-intelligence.csv','text/csv;charset=utf-8;');
+}
+async function saveDomainIntelligence(){
+ if(!domainIntelligenceData){document.getElementById('domain-intelligence-status').textContent='Analyze domains first.';return;}
+ try{
+  const response=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'domain-intelligence',label:'Domain comparison: '+domainIntelligenceData.summary.own_domain,report:domainIntelligenceData})});
+  if(!response.ok)throw new Error('Could not save the report.');
+  document.getElementById('domain-intelligence-status').textContent='Domain comparison saved in Saved Research.';
+ }catch(error){document.getElementById('domain-intelligence-status').textContent=error.message;}
 }
 
 </script></body></html>
