@@ -3969,8 +3969,17 @@ def daily_backlink_changes(request: DailyBacklinkRequest):
             detail = str(error_data.get('status_message') or (error_data.get('error') or {}).get('message') or '')
         except Exception:
             pass
-        if exc.code in (401, 403):
-            raise HTTPException(502, 'DataForSEO rejected the account credentials. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render Environment.')
+        provider_detail = (' Provider response: ' + detail[:220]) if detail else ''
+        if exc.code == 401:
+            raise HTTPException(
+                502,
+                'DataForSEO returned HTTP 401 Unauthorized. The API login/password pair in Render was not accepted. Use the API Login and API Password from DataForSEO Dashboard > API Access, not your normal dashboard sign-in password. Update DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render Environment.' + provider_detail
+            )
+        if exc.code == 403:
+            raise HTTPException(
+                502,
+                'DataForSEO returned HTTP 403 Forbidden. This is an API access denial. Check the DataForSEO account/API access restrictions and the Backlinks API entitlement.' + provider_detail
+            )
         if exc.code == 402:
             raise HTTPException(402, 'DataForSEO requires an active balance or paid account access for this backlinks request.')
         if exc.code == 429:
