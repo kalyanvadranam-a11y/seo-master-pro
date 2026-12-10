@@ -6027,8 +6027,8 @@ def social_content_model_status():
     available = _social_available_generate_models(api_key)
     # Gemini 2.5 Flash is retired for new users. Keep the current Flash-Lite
     # model first, then try current-generation multimodal models only.
-    preferred = [configured, 'gemini-3.5-flash-lite', 'gemini-3.8-flash',
-                 'gemini-3.5-flash', 'gemini-4-hydrogen']
+    preferred = ['gemini-3.5-flash-lite', 'gemini-3.8-flash',
+                 'gemini-3.5-flash', configured]
     candidates = []
     for name in preferred:
         if name and (not available or name in available) and name not in candidates:
@@ -6228,8 +6228,10 @@ async def social_content_generator(
 
     # Prefer Google's current Flash-Lite model; never call the retired 2.5 model.
     available_models = _social_available_generate_models(api_key)
-    fallback_order = [model, 'gemini-3.5-flash-lite', 'gemini-3.8-flash',
-                      'gemini-3.5-flash', 'gemini-4-hydrogen']
+    # Always try the current Flash-Lite multimodal model first. An old
+    # Render GEMINI_MODEL override must not send every request to a busy model.
+    fallback_order = ['gemini-3.5-flash-lite', 'gemini-3.8-flash',
+                      'gemini-3.5-flash', model]
     model_candidates = []
     for candidate_model in fallback_order:
         if candidate_model not in model_candidates and (
