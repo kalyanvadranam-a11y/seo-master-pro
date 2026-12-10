@@ -29,7 +29,7 @@
  <div class="tablewrap"><table><thead><tr><th>Keyword</th><th>Word count</th><th>Intent</th><th>Monthly volume</th><th>SEO difficulty</th></tr></thead><tbody id="kwrows"><tr><td colspan="5" class="empty">Search a keyword to see relevant ideas here.</td></tr></tbody></table></div>
 </div>
 </section>
-<section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Audit a public page’s technical SEO and show the keywords and phrases already present in its title, meta description, headings and visible content.</div></div></div><div class="card"><div class="paneltitle">Audit a page and find its existing keywords</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page + keywords</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
+<section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Audit a public page’s technical SEO and show the keywords and phrases already present in its title, meta description, headings and visible content.</div></div></div><div class="card"><div class="paneltitle">Audit a page and find its existing keywords</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page + keywords</button><button class="btn secondary" onclick="runFullWebsiteKeywordAudit()">Analyze full website + keywords (up to 100 pages)</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="onpagewriter" class="page hidden">
  <div class="pagehead"><div><div class="eyebrow">SITEWIDE SEO CONTENT WORKSPACE</div><div class="h1">On-Page SEO Writer</div><div class="sub">Paste your website once. Discover public pages from XML sitemaps and internal links, analyze each page, and prepare SEO copy drafts for every page found.</div></div></div>
  <div class="card">
@@ -426,7 +426,14 @@ function exportCSV(){
  download(csv,'seo-master-keywords.csv','text/csv');
 }
 function download(data,name,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}async function saveKeywords(){if(!keywordData.length)return alert('No keyword data to save.');let q=document.getElementById('keywordq').value;let r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'keywords',label:'Keywords: '+q,query:q,batches_included:keywordBatch+1,keywords:keywordData})});if(r.ok){alert('Keyword research saved.');loadCounts()}}
-async function runAudit(){let url=document.getElementById('auditurl').value.trim();if(!url)return alert('Enter a website URL.');let s=document.getElementById('auditstatus');s.textContent='Fetching and analyzing page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'auditresult');s.textContent='Audit complete.';auditCount++;document.getElementById('m-audit').textContent=auditCount;}catch(e){s.textContent=e.message}}
+async function runFullWebsiteKeywordAudit(){
+ const url=document.getElementById('auditurl').value.trim();
+ if(!url){document.getElementById('auditstatus').textContent='Enter a website URL first.';document.getElementById('auditurl').focus();return;}
+ document.getElementById('onpage-url').value=url;
+ go('onpagewriter');
+ runOnPageSeoWriter();
+}
+function runAudit(){let url=document.getElementById('auditurl').value.trim();if(!url)return alert('Enter a website URL.');let s=document.getElementById('auditstatus');s.textContent='Fetching and analyzing page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'auditresult');s.textContent='Audit complete.';auditCount++;document.getElementById('m-audit').textContent=auditCount;}catch(e){s.textContent=e.message}}
 async function runCompetitor(){
  const own=document.getElementById('compownurl').value.trim();
  const raw=document.getElementById('compurls').value.trim();
