@@ -29,7 +29,7 @@
  <div class="tablewrap"><table><thead><tr><th>Keyword</th><th>Word count</th><th>Intent</th><th>Monthly volume</th><th>SEO difficulty</th></tr></thead><tbody id="kwrows"><tr><td colspan="5" class="empty">Search a keyword to see relevant ideas here.</td></tr></tbody></table></div>
 </div>
 </section>
-<section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Inspect one public page, show evidence for each check, and separate technical findings from optional observations.</div></div></div><div class="card"><div class="paneltitle">Audit a website page</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
+<section id="audit" class="page hidden"><div class="pagehead"><div><div class="eyebrow">ON-PAGE DIAGNOSTICS</div><div class="h1">Website SEO Audit</div><div class="sub">Audit a public page’s technical SEO and show the keywords and phrases already present in its title, meta description, headings and visible content.</div></div></div><div class="card"><div class="paneltitle">Audit a page and find its existing keywords</div><div class="formrow"><input id="auditurl" class="field grow" placeholder="https://example.com"><button class="btn" onclick="runAudit()">Analyze page + keywords</button></div><div class="status" id="auditstatus"></div></div><div id="auditresult" class="hidden" style="margin-top:16px"></div></section>
 <section id="onpagewriter" class="page hidden">
  <div class="pagehead"><div><div class="eyebrow">SITEWIDE SEO CONTENT WORKSPACE</div><div class="h1">On-Page SEO Writer</div><div class="sub">Paste your website once. Discover public pages from XML sitemaps and internal links, analyze each page, and prepare SEO copy drafts for every page found.</div></div></div>
  <div class="card">
@@ -58,9 +58,19 @@
    <div class="card"><div class="metric" id="onpage-m-duplicate-titles">0</div><div class="metriclabel">Duplicate title groups</div></div>
    <div class="card"><div class="metric" id="onpage-m-duplicate-meta">0</div><div class="metriclabel">Duplicate meta groups</div></div>
   </div>
-  <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-   <div class="card"><div class="metric" id="onpage-m-keyword-ideas">0</div><div class="metriclabel">Keyword ideas found across analyzed pages</div></div>
+  <div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+   <div class="card"><div class="metric" id="onpage-m-keyword-ideas">0</div><div class="metriclabel">Related search ideas found</div></div>
+   <div class="card"><div class="metric" id="onpage-m-existing-keywords">0</div><div class="metriclabel">Existing keywords found in site content</div></div>
+   <div class="card"><div class="metric" id="onpage-m-content-only">0</div><div class="metriclabel">Existing terms only in body content</div></div>
    <div class="card"><div class="metric" id="onpage-m-keyword-market">India · EN</div><div class="metriclabel">Keyword target market</div></div>
+  </div>
+  <div class="card" style="margin-top:15px">
+   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <div><div class="paneltitle">Existing keywords found across your website</div><div class="sub">Extracted from the actual HTML of the pages analyzed—not estimated rankings or search volume.</div></div>
+    <button class="btn secondary small" onclick="exportOnPageKeywordInventoryCsv()">Download keyword inventory CSV</button>
+   </div>
+   <div class="hint" id="onpage-keyword-inventory-note" style="margin:8px 0 12px"></div>
+   <div id="onpage-keyword-inventory"></div>
   </div>
   <div class="card">
    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -614,6 +624,12 @@ function showAudit(d,id){
    (checkRows||'<div class="empty">No checks were returned.</div>')+'</div></div>'+
   '<div class="card" style="margin-top:15px"><div class="paneltitle">Additional observations (not included in score)</div>'+
    (observationRows||'<div class="empty">No additional observations.</div>')+'</div>'+
+  '<div class="card" style="margin-top:15px"><div class="paneltitle">Keywords already present on this page</div>'+
+   '<div class="hint">These terms were extracted from the returned HTML. They are not proof that the page ranks for those terms.</div>'+
+   (Array.isArray(d.existing_keywords)&&d.existing_keywords.length?
+    '<div class="tablewrap"><table><thead><tr><th>Keyword / phrase</th><th>Type</th><th>Occurrences</th><th>Found in</th><th>Review</th></tr></thead><tbody>'+
+    d.existing_keywords.map(x=>'<tr><td><b>'+esc(x.keyword)+'</b></td><td>'+esc(x.type||'')+'</td><td>'+esc(x.occurrences||0)+'</td><td>'+esc((x.placements||[]).join(', '))+'</td><td>'+(x.body_only?'<span class="pill">Body only — review title/H1</span>':'<span class="pass">Used in title or headings</span>')+'</td></tr>').join('')+
+    '</tbody></table></div>':'<div class="empty">No meaningful keywords were extracted from this page’s returned HTML.</div>')+'</div>'+
   '<div class="card" style="margin-top:15px"><div class="paneltitle">Extracted page details</div>'+
    '<div class="tablewrap"><table><tbody>'+details+'</tbody></table></div></div>'+
   '<div class="notice" style="margin-top:15px"><b>Audit scope:</b> '+esc(d.audit_scope||'This report checks the server-returned HTML only.')+
@@ -1519,6 +1535,26 @@ function renderOnPageSeoResults(data){
  document.getElementById('onpage-m-duplicate-titles').textContent=Number(summary.duplicate_titles||0).toLocaleString();
  document.getElementById('onpage-m-duplicate-meta').textContent=Number(summary.duplicate_descriptions||0).toLocaleString();
  document.getElementById('onpage-m-keyword-ideas').textContent=Number(summary.google_keyword_suggestions||0).toLocaleString();
+ const inventory=Array.isArray(data.existing_keyword_inventory)?data.existing_keyword_inventory:[];
+ document.getElementById('onpage-m-existing-keywords').textContent=Number(summary.existing_keyword_count||inventory.length).toLocaleString();
+ document.getElementById('onpage-m-content-only').textContent=inventory.filter(x=>x.content_only_opportunity).length.toLocaleString();
+ const inventoryRows=inventory.map(item=>{
+  const sampleUrls=(item.page_urls||[]).map(url=>'<div class="hint" style="overflow-wrap:anywhere"><a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(url)+'</a></div>').join('');
+  return '<tr><td><b>'+esc(item.keyword)+'</b><div class="hint">'+esc(item.type||'')+'</div></td>'+
+   '<td>'+Number(item.total_occurrences||0).toLocaleString()+'</td>'+
+   '<td>'+Number(item.pages_count||0).toLocaleString()+'</td>'+
+   '<td>'+esc((item.placements||[]).join(', '))+'</td>'+
+   '<td>'+Number(item.title_pages||0)+'</td>'+
+   '<td>'+Number(item.heading_pages||0)+'</td>'+
+   '<td>'+(item.content_only_opportunity?'<span class="pill">Body only — review title/H1</span>':'<span class="pass">Present in title / headings</span>')+'</td>'+
+   '<td>'+sampleUrls+'</td></tr>';
+ }).join('');
+ document.getElementById('onpage-keyword-inventory-note').textContent=
+  inventory.length+' keyword terms and phrases are shown from the pages that were successfully analyzed. “Body only” means the term appeared in visible page text but not in the page title or H1/H2/H3. Review naturally; do not force keywords into headings.';
+ document.getElementById('onpage-keyword-inventory').innerHTML=inventoryRows?
+  '<div class="tablewrap"><table style="min-width:980px"><thead><tr><th>Existing keyword / phrase</th><th>Total occurrences</th><th>Pages containing it</th><th>HTML locations</th><th>Pages in title</th><th>Pages in headings</th><th>SEO review</th><th>Example pages</th></tr></thead><tbody>'+inventoryRows+'</tbody></table></div>':
+  '<div class="empty">No existing keyword inventory was returned for these pages. Some sites deliver little visible HTML or block the crawler.</div>';
+
  const market=data.keyword_target||{};
  const countryLabels={in:'India',us:'United States',gb:'United Kingdom',ca:'Canada',au:'Australia',de:'Germany',sg:'Singapore',ae:'UAE'};
  document.getElementById('onpage-m-keyword-market').textContent=(countryLabels[market.country]||String(market.country||'India').toUpperCase())+' · '+String(market.language||'en').toUpperCase();
@@ -1541,8 +1577,14 @@ function renderOnPageSeoResults(data){
    keywordRows.map(x=>'<tr><td><b>'+esc(x.keyword)+'</b></td><td>'+esc(x.group)+'</td><td>'+esc(x.intent)+'</td><td><span class="pill">'+esc(x.relevance_label||'Related')+'</span></td><td>'+esc(x.source)+'</td></tr>').join('')+
    '</tbody></table></div>':
    '<div class="empty">No external autocomplete suggestions were returned for this page. Existing page headings and the primary topic are still available for review.</div>';
-  const keywordSection='<div style="margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px"><div class="paneltitle">Keyword opportunities for this page <span class="pill">'+keywordRows.length+' ideas</span></div><div class="hint">'+esc((d.keyword_research||{}).notice||'Suggestions are matched against this page.')+'</div>'+keywordTable+'</div>';
-  const body=keywordSection+
+  const keywordSection='<div style="margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px"><div class="paneltitle">Related keyword opportunities for this page <span class="pill">'+keywordRows.length+' ideas</span></div><div class="hint">'+esc((d.keyword_research||{}).notice||'Suggestions are matched against this page.')+'</div>'+keywordTable+'</div>';
+  const actualKeywords=Array.isArray(page.existing_keywords)?page.existing_keywords:[];
+  const actualKeywordTable=actualKeywords.length?
+   '<div class="tablewrap"><table style="min-width:650px"><thead><tr><th>Keyword already on page</th><th>Occurrences</th><th>Found in</th><th>Review</th></tr></thead><tbody>'+
+   actualKeywords.slice(0,35).map(x=>'<tr><td><b>'+esc(x.keyword)+'</b><div class="hint">'+esc(x.type||'')+'</div></td><td>'+esc(x.occurrences||0)+'</td><td>'+esc((x.placements||[]).join(', '))+'</td><td>'+(x.body_only?'<span class="pill">Body only</span>':'<span class="pass">Title / heading use</span>')+'</td></tr>').join('')+
+   '</tbody></table></div>':'<div class="empty">No meaningful existing keywords were extracted from the page HTML.</div>';
+  const actualKeywordSection='<div style="margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px"><div class="paneltitle">Keywords already present on this page <span class="pill">'+actualKeywords.length+' detected</span></div><div class="hint">Terms and phrases found in this page’s title, meta description, headings or visible content. This is not a ranking report.</div>'+actualKeywordTable+'</div>';
+  const body=keywordSection+actualKeywordSection+
    field('Primary focus keyword',d.focus_keyword)+
    field('Secondary keyword ideas',(Array.isArray(d.secondary_keywords)?d.secondary_keywords:[]).join(', '))+
    field('Likely search intent',d.search_intent)+
@@ -1576,6 +1618,7 @@ function onPageDraftText(page){
   'PAGE URL: '+page.url,
   'FOCUS KEYWORD / TOPIC: '+(d.focus_keyword||''),
   'SECONDARY KEYWORD IDEAS: '+(d.secondary_keywords||[]).join(', '),
+  'EXISTING KEYWORDS ON THIS PAGE:\\n'+((page.existing_keywords||[]).map(x=>x.keyword+' ('+x.occurrences+' occurrences; '+(x.placements||[]).join(', ')+')')).join(' | '),
   'KEYWORD OPPORTUNITIES:\n'+((d.keyword_research||{}).suggestions||[]).map((x,i)=>(i+1)+'. '+x.keyword+' | '+x.group+' | '+x.intent+' | '+x.relevance_label+' | '+x.source).join('\n'),
   'KEYWORD MARKET: '+((d.keyword_research||{}).country||'in')+' / '+((d.keyword_research||{}).language||'en'),
   'SEARCH INTENT: '+(d.search_intent||''),
@@ -1617,14 +1660,28 @@ function downloadOnPageH1Csv(){
   document.getElementById('onpage-status').textContent='Analyze a website first.';return;
  }
  const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
- const rows=[['Page URL','Current H1','Recommended H1','H1 format','Reason','Evidence used']];
+ const rows=[['Page URL','Current H1','Existing keywords on page','Recommended H1','H1 format','Reason','Evidence used']];
  onPageSeoData.pages.forEach(page=>{
   const r=(page.draft||{}).recommended||{},c=(page.draft||{}).current||{};
-  rows.push([page.url,(c.h1||[]).join(' | '),r.h1,r.h1_pattern,r.h1_reason,r.h1_basis]);
+  rows.push([page.url,(c.h1||[]).join(' | '),(page.existing_keywords||[]).map(x=>x.keyword+' ('+x.occurrences+')').join(' | '),r.h1,r.h1_pattern,r.h1_reason,r.h1_basis]);
  });
  const csv='\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\r\n');
  download(csv,'on-page-h1-recommendations.csv','text/csv;charset=utf-8;');
  document.getElementById('onpage-status').textContent='Downloaded H1 recommendations for '+onPageSeoData.pages.length+' pages.';
+}
+
+function exportOnPageKeywordInventoryCsv(){
+ if(!onPageSeoData||!Array.isArray(onPageSeoData.existing_keyword_inventory)||!onPageSeoData.existing_keyword_inventory.length){
+  document.getElementById('onpage-status').textContent='Analyze a website first to build the keyword inventory.';return;
+ }
+ const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\\r?\\n/g,' ')+'"';
+ const rows=[['Keyword','Type','Total occurrences','Pages containing keyword','Placements','Pages in title','Pages in headings','Body-only opportunity','Example page URLs']];
+ onPageSeoData.existing_keyword_inventory.forEach(item=>rows.push([
+  item.keyword,item.type,item.total_occurrences,item.pages_count,(item.placements||[]).join(' | '),
+  item.title_pages,item.heading_pages,item.content_only_opportunity?'Yes':'No',(item.page_urls||[]).join(' | ')
+ ]));
+ download('\\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\\r\\n'),'existing-website-keyword-inventory.csv','text/csv;charset=utf-8;');
+ document.getElementById('onpage-status').textContent='Downloaded '+onPageSeoData.existing_keyword_inventory.length+' existing website keyword terms and phrases.';
 }
 
 function exportOnPageSeoCsv(){
