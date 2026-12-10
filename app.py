@@ -1276,7 +1276,7 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
     sitewide_keyword_inventory = list(sitewide_keyword_map.values())
     for item in sitewide_keyword_inventory:
         item['placements'] = sorted(item['placements'])
-        item['content_only_opportunity'] = item['title_pages'] == 0 and item['heading_pages'] == 0
+        item['content_only_opportunity'] = item['body_only_pages'] > 0
     sitewide_keyword_inventory.sort(key=lambda item: (
         item['pages_count'], item['total_occurrences'],
         item['title_pages'] + item['heading_pages'], item['keyword'].casefold()
