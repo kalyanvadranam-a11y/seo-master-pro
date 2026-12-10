@@ -3922,7 +3922,7 @@ def daily_backlink_changes(request: DailyBacklinkRequest):
         )
 
     today_text = (request.client_date or '').strip()
-    if not re.fullmatch(r'\\d{4}-\\d{2}-\\d{2}', today_text):
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', today_text):
         today_text = date.today().isoformat()
     try:
         requested_day = datetime.strptime(today_text, '%Y-%m-%d').date()
