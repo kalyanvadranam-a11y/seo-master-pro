@@ -5403,64 +5403,64 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
             provider_notes.append(provider_note)
 
             for result in organic_items:
-            candidate = str(result.get("url") or "").strip() if isinstance(result, dict) else ""
-            parsed = urlparse(candidate)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname:
-                continue
-            domain = parsed.hostname.lower().rstrip(".")
-            if domain == target_domain or domain.endswith("." + target_domain) or domain in seen_domains:
-                continue
-            result_title = str(result.get("title") or domain)[:300]
-            result_description = str(result.get("description") or "")[:1200]
-            detected_type = _backlink_result_type(
-                result_title, candidate, result_description, category
-            )
-            if not detected_type:
-                continue
-            relevant, relevance_note = _backlink_candidate_relevance(
-                result_title, candidate, result_description, profile, category, detected_type
-            )
-            if not relevant:
-                continue
-            seen_domains.add(domain)
-            display_type = {
-                "pdf": "PDF / document sharing",
-                "image": "Image / infographic submission",
-                "bookmark": "Social bookmarking",
-                "guest": "Guest post / contributor",
-                "article": "Article publishing / submission",
-                "directory": "Website / business directory",
-                "profile": "Profile creation",
-                "community": "Community / forum",
-                "resource": "Resource page",
-                "association": "Industry association",
-                "partner": "Partner / supplier directory",
-                "roundup": "Expert roundup"
-            }.get(detected_type, "Other opportunity")
-            if detected_type == "directory" and re.search(
-                r"\b(job board directory|job portal directory|recruitment website directory|career website directory|list your job board|submit job board)\b",
-                " ".join([result_title, candidate, result_description]).lower()
-            ):
-                display_type = "Job board directory / listing"
-            search_candidates.append({
-                "name": result_title,
-                "title": result_title,
-                "url": parsed._replace(fragment="").geturl(),
-                "domain": domain,
-                "category": detected_type,
-                "backlink_type": display_type,
-                "access": "Not verified — check current free-plan terms",
-                "best_for": result_description or "Public search result; inspect the page before submitting.",
-                "how_to": "Open the exact result, locate its official submit/contributor instructions, and confirm it accepts your niche and website URL.",
-                "link_note": "Submission acceptance, price and rel/follow attributes are not verified.",
-                "region": country,
-                "source": providers[-1] if providers else "Public web search",
-                "placement_verified": False,
-                "relevance": relevance_note,
-                "niche_match": True
-            })
-            if len(search_candidates) >= 100:
-                break
+                candidate = str(result.get("url") or "").strip() if isinstance(result, dict) else ""
+                parsed = urlparse(candidate)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    continue
+                domain = parsed.hostname.lower().rstrip(".")
+                if domain == target_domain or domain.endswith("." + target_domain) or domain in seen_domains:
+                    continue
+                result_title = str(result.get("title") or domain)[:300]
+                result_description = str(result.get("description") or "")[:1200]
+                detected_type = _backlink_result_type(
+                    result_title, candidate, result_description, category
+                )
+                if not detected_type:
+                    continue
+                relevant, relevance_note = _backlink_candidate_relevance(
+                    result_title, candidate, result_description, profile, category, detected_type
+                )
+                if not relevant:
+                    continue
+                seen_domains.add(domain)
+                display_type = {
+                    "pdf": "PDF / document sharing",
+                    "image": "Image / infographic submission",
+                    "bookmark": "Social bookmarking",
+                    "guest": "Guest post / contributor",
+                    "article": "Article publishing / submission",
+                    "directory": "Website / business directory",
+                    "profile": "Profile creation",
+                    "community": "Community / forum",
+                    "resource": "Resource page",
+                    "association": "Industry association",
+                    "partner": "Partner / supplier directory",
+                    "roundup": "Expert roundup"
+                }.get(detected_type, "Other opportunity")
+                if detected_type == "directory" and re.search(
+                    r"\b(job board directory|job portal directory|recruitment website directory|career website directory|list your job board|submit job board)\b",
+                    " ".join([result_title, candidate, result_description]).lower()
+                ):
+                    display_type = "Job board directory / listing"
+                search_candidates.append({
+                    "name": result_title,
+                    "title": result_title,
+                    "url": parsed._replace(fragment="").geturl(),
+                    "domain": domain,
+                    "category": detected_type,
+                    "backlink_type": display_type,
+                    "access": "Not verified — check current free-plan terms",
+                    "best_for": result_description or "Public search result; inspect the page before submitting.",
+                    "how_to": "Open the exact result, locate its official submit/contributor instructions, and confirm it accepts your niche and website URL.",
+                    "link_note": "Submission acceptance, price and rel/follow attributes are not verified.",
+                    "region": country,
+                    "source": providers[-1] if providers else "Public web search",
+                    "placement_verified": False,
+                    "relevance": relevance_note,
+                    "niche_match": True
+                })
+                if len(search_candidates) >= 100:
+                    break
         if len(search_candidates) >= 100:
             break
 
