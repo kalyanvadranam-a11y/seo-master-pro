@@ -199,6 +199,12 @@
  </div>
  <div class="hint">You can analyze your own website or a competitor's public domain. The free source reports referring domains observed in periodic Common Crawl snapshots. It does not expose every individual hyperlink or exact page-level backlink record.</div>
  <div class="status" id="backlink-domain-audit-status" aria-live="polite"></div>
+ <div class="formrow">
+  <button id="backlink-audit-daily-button" class="btn secondary" onclick="runDailyBacklinkTracker()">Check daily new/lost backlinks — DataForSEO (paid)</button>
+ </div>
+ <div class="hint">Optional paid check: retrieves daily new and lost backlink totals plus referring-domain changes for the last 30 days. It uses your DataForSEO account and may incur a charge; the returned API cost is shown in the report. Credentials stay on the server.</div>
+ <div class="status" id="backlink-audit-daily-status" aria-live="polite"></div>
+ <div id="backlink-audit-daily-results" class="hidden" style="margin-top:16px"></div>
 </div>
 <div id="backlink-domain-audit-results" class="hidden" style="margin-top:16px"></div>
 <details class="card" style="margin-top:16px">
@@ -871,9 +877,970 @@ function clearBacklinkDomainAudit(){
  document.getElementById('backlink-audit-site').value='';
  document.getElementById('backlink-domain-audit-results').classList.add('hidden');
  document.getElementById('backlink-domain-audit-status').textContent='';
+ document.getElementById('backlink-audit-daily-results').classList.add('hidden');
+ document.getElementById('backlink-audit-daily-status').textContent='';
+ dailyBacklinkAuditData=null;
  backlinkExplorerData=null;
 }
 
+let dailyBacklinkAuditData=null;
+async function runDailyBacklinkTracker(){
+ const input=document.getElementById('backlink-audit-site');
+ const status=document.getElementById('backlink-audit-daily-status');
+ const button=document.getElementById('backlink-audit-daily-button');
+ const result=document.getElementById('backlink-audit-daily-results');
+ const url=input.value.trim();
+ if(!url){status.textContent='Paste the website URL first.';input.focus();return;}
+ let parsed;try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
+ if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
+ const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const dateParts=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+ const today=dateParts.year+'-'+dateParts.month+'-'+dateParts.day;
+ button.disabled=true;button.textContent='Loading daily backlink data…';
+ status.textContent='Requesting daily new/lost backlink data from DataForSEO…';
+ result.classList.add('hidden');result.innerHTML='';
+ try{
+  const response=await fetch('/api/backlinks/dataforseo/daily',{
+   method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({site_url:parsed.toString(),client_date:today})
+  });
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Daily backlink tracking failed.');
+  dailyBacklinkAuditData=data;renderDailyBacklinkTracker(data);
+  status.textContent=data.today_available
+   ? 'Daily backlink data loaded for '+data.target+' ('+today+').'
+   : '30-day history loaded. DataForSEO has not returned a record for today yet.';
+ }catch(error){
+  status.textContent=error.message||'Daily backlink tracking failed.';
+  result.innerHTML='<div class="notice">'+esc(error.message||'Daily backlink tracking failed.')+'</div>';
+  result.classList.remove('hidden');
+ }finally{
+  button.disabled=false;button.textContent='Check daily new/lost backlinks — DataForSEO (paid)';
+ }
+}
+function renderDailyBacklinkTracker(data){
+ const result=document.getElementById('backlink-audit-daily-results');
+ const fmt=value=>value===null||value===undefined?'Not returned':Number(value).toLocaleString();
+ const todayCards=[
+  ['New backlinks today',fmt(data.new_backlinks_today)],
+  ['Lost backlinks today',fmt(data.lost_backlinks_today)],
+  ['Net backlink change',fmt(data.net_backlinks_today)],
+  ['New referring domains',fmt(data.new_referring_domains_today)],
+  ['Lost referring domains',fmt(data.lost_referring_domains_today)]
+ ];
+ const cards='<div class="backlink-metrics">'+todayCards.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const rows=(data.daily_items||[]).slice().reverse().map(item=>
+  '<tr><td>'+esc(item.date||'—')+'</td><td>'+esc(fmt(item.new_backlinks))+'</td><td>'+esc(fmt(item.lost_backlinks))+'</td><td>'+esc(fmt(item.new_referring_domains))+'</td><td>'+esc(fmt(item.lost_referring_domains))+'</td><td>'+esc(fmt(Number(item.new_backlinks||0)-Number(item.lost_backlinks||0)))+'</td></tr>'
+ ).join('');
+ const table='<div class="card" style="margin-top:15px"><div class="paneltitle">Daily backlink changes — last 30 days</div><div class="tablewrap"><table style="min-width:760px"><thead><tr><th>Date (UTC)</th><th>New backlinks</th><th>Lost backlinks</th><th>New referring domains</th><th>Lost referring domains</th><th>Net change</th></tr></thead><tbody>'+(
+  rows||'<tr><td colspan="6" class="empty">No daily records were returned.</td></tr>'
+ )+'</tbody></table></div></div>';
+ const cost=data.cached?'Cached result — no new DataForSEO request was made.':
+  data.provider_cost_usd===null||data.provider_cost_usd===undefined?'DataForSEO did not return a cost value.':
+  'Reported API request cost: 
+ if(!backlinkExplorerData)return;
+ const data=backlinkExplorerData;
+ let rows=[],filename='backlink-report.csv';
+ if(kind==='inbound'){
+  rows=[['Referring domain','OpenPageScore','PageRank Score','Crawl Priority','Last seen']];
+  (data.referring_domains||[]).forEach(x=>rows.push([x.domain,x.openpage_score,x.pagerank_score,x.crawl_priority,x.last_seen]));
+  filename='referring-domains.csv';
+ }else if(kind==='outbound'){
+  rows=[['Linked domain','OpenPageScore','PageRank Score','Crawl Priority','Last seen']];
+  (data.outgoing_domains||[]).forEach(x=>rows.push([x.domain,x.openpage_score,x.pagerank_score,x.crawl_priority,x.last_seen]));
+  filename='linked-domains.csv';
+ }else{
+  rows=[['Link-gap domain','Competitor matches','Links to competitors','OpenPageScore','PageRank Score','Crawl Priority','Last seen']];
+  (data.link_gap||[]).forEach(x=>rows.push([x.domain,x.count,(x.links_to||[]).join('; '),x.openpage_score,x.pagerank_score,x.crawl_priority,x.last_seen]));
+  filename='competitor-backlink-gap.csv';
+ }
+ const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ download(csv,filename,'text/csv;charset=utf-8;');
+}
+async function runBingBacklinkScan(){
+ const site=document.getElementById('bing-backlink-site').value.trim();
+ const key=document.getElementById('bing-backlink-key').value.trim();
+ const status=document.getElementById('bing-backlink-status');
+ const button=document.getElementById('bing-backlink-run');
+ if(!site){status.textContent='Enter your verified Bing website URL.';return;}
+ if(!key){status.textContent='Enter your Bing Webmaster API key.';return;}
+ button.disabled=true;button.textContent='Scanning…';status.textContent='Checking the verified Bing property and reading backlink details…';
+ const result=document.getElementById('bing-backlink-results');result.classList.add('hidden');
+ const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+ try{
+  const response=await fetch('/api/backlinks/bing/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site_url:site,api_key:key,client_date:date,client_month:date.slice(0,7)})});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Bing backlink scan failed.');
+  bingBacklinkScanData=data;renderBingBacklinkScan(data);
+  status.textContent=data.message||'Bing backlink scan completed.';
+ }catch(error){status.textContent=error.message||'Bing backlink scan failed.';result.innerHTML='<div class="notice">'+esc(error.message||'Bing backlink scan failed.')+'</div>';result.classList.remove('hidden');}
+ finally{button.disabled=false;button.textContent='Scan verified website backlinks';}
+}
+function renderBingBacklinkScan(data){
+ const rows=Array.isArray(data.rows)?data.rows:[];
+ const metricItems=[
+  ['Bing-reported inbound link count',backlinkFmt(data.total_backlinks,0)],
+  ['Linking page records returned',backlinkFmt(data.referring_pages_returned,0)],
+  ['Unique referring domains returned',backlinkFmt(data.referring_domains_returned,0)],
+  ['Target pages checked',backlinkFmt(data.target_pages_scanned_for_details,0)],
+  ['New links since last complete scan',data.new_since_previous===null||data.new_since_previous===undefined?'Baseline / unavailable':backlinkFmt(data.new_since_previous,0)],
+  ['Lost links since last complete scan',data.lost_since_previous===null||data.lost_since_previous===undefined?'Not available':backlinkFmt(data.lost_since_previous,0)]
+ ];
+ const cards='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">'+metricItems.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const table=rows.length?'<div class="card" style="margin-top:15px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div class="paneltitle">Page-level backlinks returned by Bing</div><div class="sub">Source page, destination page and anchor text reported by Bing Webmaster Tools.</div></div><button class="btn secondary small" onclick="exportBingBacklinkRows()">Export page-level backlinks CSV</button></div><div class="tablewrap"><table style="min-width:800px"><thead><tr><th>#</th><th>Linking page</th><th>Your page</th><th>Anchor text</th></tr></thead><tbody>'+
+  rows.map((x,i)=>'<tr><td>'+(i+1)+'</td><td><a href="'+esc(x.source_url||'#')+'" target="_blank" rel="noopener noreferrer">'+esc(x.source_domain||x.source_url||'Not provided')+'</a><div class="backlink-meta">'+esc(x.source_url||'')+'</div></td><td><a href="'+esc(x.target_url||'#')+'" target="_blank" rel="noopener noreferrer">'+esc(x.target_url||'Not provided')+'</a></td><td>'+esc(x.anchor_text||'Image / empty anchor / not supplied')+'</td></tr>').join('')+
+  '</tbody></table></div></div>':'<div class="empty">Bing returned no page-level backlink rows for this scan. The overview count may still be available; check the verified property and scan coverage.</div>';
+ document.getElementById('bing-backlink-results').innerHTML=cards+
+  '<div class="backlink-help" style="margin-top:12px"><b>Verified property:</b> '+esc(data.verified_site||data.site||'')+' · <b>Source:</b> Bing Webmaster Tools API · <b>Detail coverage:</b> '+(data.details_complete?'Complete within the app scan limits':'Partial; missing-link totals are withheld')+
+  '<br>'+esc(data.message||'')+'</div>'+table;
+ document.getElementById('bing-backlink-results').classList.remove('hidden');
+}
+function exportBingBacklinkRows(){
+ if(!bingBacklinkScanData)return;
+ const rows=[['Source URL','Source domain','Target URL','Anchor text'],...(bingBacklinkScanData.rows||[]).map(x=>[x.source_url,x.source_domain,x.target_url,x.anchor_text])];
+ const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ download(csv,'bing-page-level-backlinks.csv','text/csv;charset=utf-8;');
+}
+function clearBingBacklinkResults(){
+ document.getElementById('bing-backlink-site').value='';
+ document.getElementById('bing-backlink-key').value='';
+ document.getElementById('bing-backlink-results').classList.add('hidden');
+ document.getElementById('bing-backlink-status').textContent='';
+ bingBacklinkScanData=null;
+}
+
+let directBacklinkResults=[],directBacklinkQuery='',directBacklinkTarget='',directBacklinkMode='free',directBacklinkUrl='',directBacklinkOffset=0,directBacklinkHasMore=false,directBacklinkBatch=0,directBacklinkFreeLoaded=false;
+function updateBacklinkFinderMode(){
+ const mode=document.getElementById('backlink-finder-mode').value;
+ directBacklinkMode=mode;
+ document.getElementById('backlink-competitor-fields').classList.toggle('hidden',mode!=='gap');
+ document.getElementById('backlink-prospect-fields').classList.toggle('hidden',!['free','prospects'].includes(mode));
+ document.getElementById('direct-backlink-saved-card').classList.toggle('hidden',!['free','prospects'].includes(mode));
+ const moreSites=document.getElementById('direct-backlink-more-sites');
+ if(moreSites){moreSites.classList.toggle('hidden',mode!=='free'||!directBacklinkFreeLoaded);moreSites.disabled=false;moreSites.textContent='↻ Generate more (up to 150)';}
+ const help=document.getElementById('backlink-finder-help');
+ const button=document.getElementById('direct-backlink-search');
+ if(mode==='free'){
+  help.textContent='Find free-first article, PDF, image, bookmarking, directory and profile platforms. The website topic is inferred from its title and headings; add a niche to refine the shortlist. Use Generate more for fresh search batches.';
+  button.textContent='Find free backlink sites';
+ }else if(mode==='existing'){
+  help.textContent='Find real referring domains already linking to your website. Use the Load 100 more referring domains button above the results table to fetch additional batches. This free source does not provide individual page URLs or anchor text.';
+  button.textContent='Find existing backlinks';
+ }else if(mode==='gap'){
+  help.textContent='Find domains that link to the competitor websites you enter, but were not found linking to your website. These are link-building prospects, not existing backlinks to you.';
+  button.textContent='Find competitor link sources';
+ }else{
+  help.textContent='Search the public web for niche-specific publishers, guest post pages and contributor opportunities. Results are candidates to review, not confirmed backlink placements.';
+  button.textContent='Find niche publisher prospects';
+ }
+ document.getElementById('direct-backlink-status').textContent='';
+}
+function loadDirectSavedProspects(){
+ let items=[];
+ try{items=JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]');if(!Array.isArray(items))items=[];}catch(_){items=[];}
+ const target=document.getElementById('direct-backlink-saved');
+ if(!target)return;
+ if(!items.length){target.innerHTML='<div class="empty">No saved publisher opportunities yet.</div>';return;}
+ target.innerHTML='<div class="tablewrap"><table><thead><tr><th>Website</th><th>Opportunity</th><th>Target website</th><th></th></tr></thead><tbody>'+
+ items.map((x,i)=>'<tr><td><b>'+esc(x.title)+'</b><div class="backlink-meta"><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.domain)+'</a></div></td><td>'+esc(x.type)+'</td><td>'+esc(x.target)+'</td><td><button class="btn secondary small" onclick="removeDirectSavedProspect('+i+')">Remove</button></td></tr>').join('')+
+ '</tbody></table></div>';
+}
+function saveDirectProspect(index){
+ const item=directBacklinkResults[index];if(!item||!['free','prospects'].includes(directBacklinkMode))return;
+ let saved=[];
+ try{saved=JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]');if(!Array.isArray(saved))saved=[];}catch(_){saved=[];}
+ if(saved.some(x=>x.url===item.url&&x.target===directBacklinkTarget)){
+  document.getElementById('direct-backlink-status').textContent='This publisher is already saved.';return;
+ }
+ saved.unshift({title:item.name||item.title||item.domain,url:item.url,domain:item.domain,type:item.backlink_type||item.category||'Backlink opportunity',target:directBacklinkTarget,saved_at:new Date().toISOString()});
+ try{localStorage.setItem('seoMasterProDirectBacklinkSaved',JSON.stringify(saved.slice(0,500)));}catch(_){}
+ loadDirectSavedProspects();
+ const button=Array.from(document.querySelectorAll('#direct-backlink-results button[data-save-index]')).find(x=>Number(x.dataset.saveIndex)===index);
+ if(button){button.disabled=true;button.textContent='Saved';}
+ document.getElementById('direct-backlink-status').textContent='Saved '+item.domain+' to your publisher opportunity list.';
+}
+function removeDirectSavedProspect(index){
+ let saved=[];try{saved=JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]');if(!Array.isArray(saved))saved=[];}catch(_){}
+ saved.splice(index,1);try{localStorage.setItem('seoMasterProDirectBacklinkSaved',JSON.stringify(saved));}catch(_){}
+ loadDirectSavedProspects();
+}
+function renderExistingBacklinkResults(data,append=false){
+ const incoming=Array.isArray(data.referring_domains)?data.referring_domains:[];
+ if(!append)directBacklinkResults=[];
+ const seen=new Set(directBacklinkResults.map(item=>String(item.domain||'').toLowerCase()));
+ incoming.forEach(item=>{
+  const domain=String(item.domain||'').toLowerCase();
+  if(domain&&!seen.has(domain)){seen.add(domain);directBacklinkResults.push(item);}
+ });
+ directBacklinkOffset=Number(data.next_offset??(Number(data.offset||0)+incoming.length));
+ directBacklinkHasMore=!!data.has_more;
+ const total=Number(data.total_referring_domains)||Number(data.total_exported_rows)||directBacklinkResults.length;
+ document.getElementById('direct-backlink-caption').textContent=
+  'Target: '+data.target_domain+' · '+directBacklinkResults.length.toLocaleString()+' loaded of '+total.toLocaleString()+' referring domains · Release: '+(data.data_release||'not reported');
+ if(!directBacklinkResults.length){
+  document.getElementById('direct-backlink-results').innerHTML='<div class="empty">The public link graph did not return referring domains for this website. This does not prove that the site has no backlinks; the public crawl may not contain them.</div>';
+  return;
+ }
+ const moreButton=directBacklinkHasMore?
+  '<div class="formrow" style="margin:12px 0"><button class="btn secondary" id="direct-backlink-more" onclick="loadMoreDirectBacklinks()">Load 100 more referring domains</button></div>':
+  '<div class="hint" style="margin:12px 0">'+(data.export_capped?'The free provider export has reached its 50,000-domain limit.':'No additional referring domains are available in this provider export for this website.')+'</div>';
+ const table='<div class="backlink-meta">Loaded '+directBacklinkResults.length.toLocaleString()+' of '+total.toLocaleString()+' referring domains · '+esc(data.provider)+'</div>'+
+  '<div class="backlink-help">'+esc(data.notice)+'</div>'+
+  '<div class="tablewrap"><table><thead><tr><th>#</th><th>Referring domain</th><th>OpenPageScore</th><th>PageRank</th><th>Crawl priority</th><th>Last seen</th></tr></thead><tbody>'+
+  directBacklinkResults.map((item,index)=>{
+   const domain=String(item.domain||'');
+   const href='https://'+domain+'/';
+   return '<tr><td>'+(index+1)+'</td><td><a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(domain)+'</a></td>'+
+    '<td>'+esc(item.openpage_score??'—')+'</td><td>'+esc(item.pagerank_score??'—')+'</td>'+
+    '<td>'+esc(item.crawl_priority??'—')+'</td><td>'+esc(item.last_seen??'—')+'</td></tr>';
+  }).join('')+'</tbody></table></div>';
+ document.getElementById('direct-backlink-results').innerHTML=moreButton+table;
+}
+async function loadMoreDirectBacklinks(){
+ if(directBacklinkMode!=='existing'||!directBacklinkHasMore||!directBacklinkUrl)return;
+ const button=document.getElementById('direct-backlink-more');
+ const status=document.getElementById('direct-backlink-status');
+ if(button){button.disabled=true;button.textContent='Generating next batch…';}
+ status.textContent='Loading the next batch of referring domains…';
+ try{
+  const query='/api/backlink-finder?url='+encodeURIComponent(directBacklinkUrl)+
+   '&mode=existing&limit=100&offset='+encodeURIComponent(directBacklinkOffset);
+  const response=await fetch(query,{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Could not load more referring domains.');
+  renderExistingBacklinkResults(data,true);
+  status.textContent='Loaded '+directBacklinkResults.length.toLocaleString()+' referring domains. '+(directBacklinkHasMore?'Generate more to continue.':'No more records are available in this export.');
+ }catch(error){
+  status.textContent=error.message||'Could not load more referring domains.';
+  const retry=document.getElementById('direct-backlink-more');
+  if(retry){retry.disabled=false;retry.textContent='Retry generate more';}
+ }
+}
+function renderLinkGapResults(data){
+ directBacklinkResults=Array.isArray(data.results)?data.results:[];
+ const competitors=(data.competitors||[]).join(', ');
+ document.getElementById('direct-backlink-caption').textContent=
+  'Target: '+data.target_domain+' · Competitors: '+competitors+' · '+(data.total_results??directBacklinkResults.length)+' possible link sources';
+ if(!directBacklinkResults.length){
+  document.getElementById('direct-backlink-results').innerHTML='<div class="empty">No link-gap domains were returned for these competitors. Try adding another competitor domain.</div>';
+  return;
+ }
+ document.getElementById('direct-backlink-results').innerHTML=
+  '<div class="backlink-meta">Found '+directBacklinkResults.length+' link-source domains · '+esc(data.provider)+' · Release: '+esc(data.data_release||'not reported')+'</div>'+
+  '<div class="backlink-help">'+esc(data.notice)+'</div>'+
+  '<div class="tablewrap"><table><thead><tr><th>#</th><th>Referring domain</th><th>Competitors linked</th><th>OpenPageScore</th><th>PageRank</th><th>Last seen</th></tr></thead><tbody>'+
+  directBacklinkResults.map((item,index)=>{
+   const domain=String(item.domain||'');
+   const href='https://'+domain+'/';
+   return '<tr><td>'+(index+1)+'</td><td><a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(domain)+'</a></td>'+
+    '<td>'+esc(item.count??'—')+' · '+esc((item.links_to||[]).join(', '))+'</td>'+
+    '<td>'+esc(item.openpage_score??'—')+'</td><td>'+esc(item.pagerank_score??'—')+'</td><td>'+esc(item.last_seen??'—')+'</td></tr>';
+  }).join('')+'</tbody></table></div>';
+ if(data.skipped_competitors&&data.skipped_competitors.length){
+  document.getElementById('direct-backlink-results').insertAdjacentHTML('beforeend',
+   '<div class="hint">Competitors absent from this data release: '+esc(data.skipped_competitors.join(', '))+'</div>');
+ }
+}
+
+function renderFreeBacklinkResults(data,append=false){
+ const incoming=Array.isArray(data.results)?data.results:[];
+ if(!append)directBacklinkResults=[];
+ const seen=new Set(directBacklinkResults.map(item=>String(item.domain||'').toLowerCase()).filter(Boolean));
+ let added=0;
+ incoming.forEach(item=>{
+  let domain=String(item.domain||'').toLowerCase();
+  if(!domain){try{domain=new URL(item.url).hostname.toLowerCase();}catch(_){return;}}
+  if(domain&&!seen.has(domain)){seen.add(domain);directBacklinkResults.push(item);added++;}
+ });
+ directBacklinkTarget=data.target_domain||directBacklinkTarget;
+ directBacklinkQuery=data.query||directBacklinkQuery;
+ directBacklinkBatch=Number(data.batch||0);
+ document.getElementById('direct-backlink-caption').textContent=
+  'Target: '+data.target_domain+' · Topic detected: '+(data.topic_detected||'not available')+
+  ' · '+directBacklinkResults.length.toLocaleString()+' opportunities loaded';
+ const googleSearches=Array.isArray(data.google_search_urls)?data.google_search_urls:[{query:data.query||'',url:data.google_search_url||('https://www.google.com/search?q='+encodeURIComponent(data.query||''))}];
+ const category=document.getElementById('direct-backlink-type').value;
+ const googleActions='<div class="formrow" style="margin:10px 0;gap:8px;flex-wrap:wrap">'+
+  googleSearches.map((item,index)=>'<a class="btn secondary small" href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Google search '+(index+1)+' ↗</a>').join('')+
+  '</div><div class="backlink-help">Detected topic: '+esc(data.topic_detected||'not available')+
+  ' · Detected niche: '+esc((data.topic_niches||[]).join(', ')||'general / not classified')+
+  ' · Selected type: '+esc(category)+' · In-app result source: '+esc(data.provider||'public web search')+
+  '. Each Google button opens one of the actual search queries used for this batch. '+esc(data.provider_note||'')+'</div>';
+ const savedUrls=new Set();
+ try{JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]').forEach(x=>savedUrls.add(x.url+'|'+directBacklinkTarget));}catch(_){}
+ const rows=directBacklinkResults.map((item,index)=>{
+  const title=item.name||item.title||item.domain||'Submission platform';
+  const source=item.source||'Curated platform';
+  const saved=savedUrls.has(item.url+'|'+directBacklinkTarget);
+  const linkNote=item.link_note||'Submission and link attributes are not verified; review the publisher rules.';
+  const how=item.how_to||'Open the site, locate its official submit/register page, and confirm that it accepts your topic and a website link.';
+  return '<tr><td>'+(index+1)+'</td>'+
+   '<td><b>'+esc(title)+'</b><div class="backlink-meta"><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.domain||item.url)+'</a></div><div class="hint">'+esc(item.best_for||item.description||'Review this platform before submitting.')+'</div></td>'+
+   '<td><span class="pill">'+esc(item.backlink_type||item.category||'Other')+'</span><div class="backlink-meta">'+esc(item.relevance||'Review relevance')+'</div></td>'+
+   '<td>'+esc(item.access||'Check current free plan')+'</td>'+
+   '<td>'+esc(how)+'<span class="backlink-site-note">'+esc(linkNote)+'</span></td>'+
+   '<td><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Visit ↗</a><div style="margin-top:7px"><button class="btn secondary small" data-save-index="'+index+'" onclick="saveDirectProspect('+index+')" '+(saved?'disabled':'')+'>'+(saved?'Saved':'Save')+'</button></div><div class="backlink-meta">'+esc(source)+'</div></td></tr>';
+ }).join('');
+ const table=directBacklinkResults.length?
+  '<div class="tablewrap"><table style="min-width:1050px"><thead><tr><th>#</th><th>Submission platform</th><th>Backlink type / relevance</th><th>Access</th><th>How to submit / link note</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
+  '<div class="empty">No curated or searchable platforms matched this batch. Try another category or click Generate more.</div>';
+ const metrics='<div class="backlink-meta">Niche-matched curated platforms: '+Number(data.curated_count||0)+
+  ' · Topic-matched search candidates in this batch: '+Number(data.search_count||0)+
+  ' · Distinct search queries: '+Number(data.queries_searched||googleSearches.length)+
+  ' · Search capacity: up to '+Number(data.raw_candidate_capacity||googleSearches.length*10)+' raw URLs / 150 unique candidates'+
+  (append?' · New unique rows added: '+added:'')+'</div>';
+ const warning='<div class="backlink-help">'+esc(data.notice||'Review every site before submitting.')+'</div>';
+ document.getElementById('direct-backlink-results').innerHTML=googleActions+metrics+table+warning;
+ directBacklinkFreeLoaded=true;
+ const more=document.getElementById('direct-backlink-more-sites');
+ if(more){more.classList.remove('hidden');more.disabled=false;more.textContent='↻ Generate more (up to 150)';}
+ loadDirectSavedProspects();
+}
+async function generateMoreFreeBacklinks(){
+ if(directBacklinkMode!=='free'||!directBacklinkUrl)return;
+ const more=document.getElementById('direct-backlink-more-sites');
+ const status=document.getElementById('direct-backlink-status');
+ if(more){more.disabled=true;more.textContent='Finding more sites…';}
+ status.textContent='Searching a new set of article, directory, document, image and profile submission opportunities…';
+ try{
+  const category=document.getElementById('direct-backlink-type').value;
+  const country=document.getElementById('direct-backlink-country').value;
+  const topic=document.getElementById('direct-backlink-topic').value.trim();
+  const nextBatch=directBacklinkBatch+1;
+  const query='/api/backlink-sites?url='+encodeURIComponent(directBacklinkUrl)+
+   '&category='+encodeURIComponent(category)+'&country='+encodeURIComponent(country)+
+   '&topic='+encodeURIComponent(topic)+'&batch='+encodeURIComponent(nextBatch);
+  const response=await fetch(query,{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Could not find more free backlink sites.');
+  const beforeCount=directBacklinkResults.length;
+  renderFreeBacklinkResults(data,true);
+  const addedCount=directBacklinkResults.length-beforeCount;
+  status.textContent='Search batch '+(nextBatch+1)+' complete: '+addedCount+' additional unique opportunities added. Total loaded: '+directBacklinkResults.length+'. The batch searched '+Number(data.queries_searched||0)+' queries and returned '+Number(data.search_count||0)+' topic-matched search candidates.';
+ }catch(error){
+  status.textContent=error.message||'Could not generate more free backlink opportunities.';
+  if(more){more.disabled=false;more.textContent='↻ Retry generate more free backlink sites';}
+ }
+}
+
+async function findDirectBacklinks(){
+ const url=document.getElementById('direct-backlink-url').value.trim();
+ const mode=document.getElementById('backlink-finder-mode').value;
+ const status=document.getElementById('direct-backlink-status');
+ const button=document.getElementById('direct-backlink-search');
+ const resultBox=document.getElementById('direct-backlink-results');
+ if(!url){status.textContent='Paste your website URL first.';document.getElementById('direct-backlink-url').focus();return;}
+ let parsed;try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
+ if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
+ button.disabled=true;
+ const defaultButton=mode==='free'?'Find free backlink sites':mode==='existing'?'Find existing backlinks':mode==='gap'?'Find competitor link sources':'Find niche publisher prospects';
+ button.textContent='Searching…';
+ resultBox.innerHTML='<div class="empty">Searching the selected backlink data source…</div>';
+ directBacklinkResults=[];directBacklinkOffset=0;directBacklinkHasMore=false;directBacklinkBatch=0;directBacklinkFreeLoaded=false;
+ const moreSitesButton=document.getElementById('direct-backlink-more-sites');
+ if(moreSitesButton){moreSitesButton.classList.add('hidden');moreSitesButton.disabled=true;}
+ directBacklinkUrl=parsed.toString();directBacklinkTarget=parsed.hostname;
+ try{
+  let response,data;
+  if(mode==='existing'||mode==='gap'){
+   const competitors=document.getElementById('direct-backlink-competitors').value.trim();
+   if(mode==='gap'&&!competitors)throw new Error('Enter at least one competitor domain first.');
+   const query='/api/backlink-finder?url='+encodeURIComponent(parsed.toString())+
+    '&mode='+encodeURIComponent(mode)+'&limit=100&offset=0&competitors='+encodeURIComponent(competitors);
+   response=await fetch(query,{cache:'no-store'});
+  }else if(mode==='free'){
+   const category=document.getElementById('direct-backlink-type').value;
+   const country=document.getElementById('direct-backlink-country').value;
+   const topic=document.getElementById('direct-backlink-topic').value.trim();
+   directBacklinkBatch=0;
+   const query='/api/backlink-sites?url='+encodeURIComponent(parsed.toString())+
+    '&category='+encodeURIComponent(category)+'&country='+encodeURIComponent(country)+
+    '&topic='+encodeURIComponent(topic)+'&batch=0';
+   response=await fetch(query,{cache:'no-store'});
+  }else{
+   const category=document.getElementById('direct-backlink-type').value;
+   const country=document.getElementById('direct-backlink-country').value;
+   const topic=document.getElementById('direct-backlink-topic').value.trim();
+   const query='/api/backlink-prospects/direct?url='+encodeURIComponent(parsed.toString())+
+    '&category='+encodeURIComponent(category)+'&country='+encodeURIComponent(country)+'&topic='+encodeURIComponent(topic);
+   response=await fetch(query,{cache:'no-store'});
+  }
+  data=await response.json();
+  if(!response.ok)throw Error(data.detail||'Backlink search failed.');
+  directBacklinkTarget=data.target_domain||data.target_website||parsed.hostname;
+  directBacklinkQuery=data.query||'';
+  directBacklinkMode=mode;
+  if(mode==='existing'){
+   renderExistingBacklinkResults(data);
+   status.textContent='Loaded '+directBacklinkResults.length.toLocaleString()+' referring domains. '+(directBacklinkHasMore?'Click Generate more backlinks for the next batch.':'No more records are available in this export.');
+  }else if(mode==='gap'){
+   renderLinkGapResults(data);
+   status.textContent='Competitor link-gap search complete. '+directBacklinkResults.length+' possible link-source domains returned.';
+  }else if(mode==='free'){
+   renderFreeBacklinkResults(data,false);
+   status.textContent='Found '+directBacklinkResults.length+' free-first submission opportunities. Click Generate more to search another batch.';
+  }else{
+   directBacklinkResults=Array.isArray(data.results)?data.results:[];
+   document.getElementById('direct-backlink-caption').textContent=
+    'Target: '+data.target_domain+' · Topic: '+(data.topic_detected||'not available')+' · Country: '+data.country;
+   const googleSearchUrl=data.google_search_url||('https://www.google.com/search?q='+encodeURIComponent(data.query||''));
+   const googleActions='<div class="formrow" style="margin:10px 0;gap:8px;flex-wrap:wrap">'+
+    '<a class="btn secondary small" href="'+esc(googleSearchUrl)+'" target="_blank" rel="noopener noreferrer">Open this search in Google ↗</a>'+
+    (data.google_images_url?'<a class="btn secondary small" href="'+esc(data.google_images_url)+'" target="_blank" rel="noopener noreferrer">Open Google Images ↗</a>':'')+
+    '</div><div class="backlink-help">Search query: '+esc(data.query||'')+'</div>'+
+    '<div class="backlink-help">Result provider: '+esc(data.provider||'Public web search')+'. Google API '+(data.google_api_configured?'is configured for this app.':'is not connected; use the Google button above to view Google results directly.')+'</div>'+
+    '<div class="backlink-help">'+esc(data.notice)+'</div>';
+   if(!directBacklinkResults.length){
+    resultBox.innerHTML=googleActions+'<div class="empty">No matching publisher websites were returned in the app results. Open the same query in Google above or try another topic.</div>';
+   }else{
+    const savedUrls=new Set();try{JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]').forEach(x=>savedUrls.add(x.url+'|'+directBacklinkTarget));}catch(_){}
+    resultBox.innerHTML=googleActions+
+     '<div class="backlink-meta">Found '+directBacklinkResults.length+' public search results · '+esc(data.provider)+'</div>'+
+     '<div class="tablewrap"><table><thead><tr><th>#</th><th>Website / page</th><th>Opportunity type</th><th>Action</th></tr></thead><tbody>'+
+     directBacklinkResults.map((item,index)=>{
+      const saved=savedUrls.has(item.url+'|'+directBacklinkTarget);
+      return '<tr><td>'+(index+1)+'</td><td><b>'+esc(item.title)+'</b><div class="backlink-meta"><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.domain)+'</a></div><div class="hint">'+esc(item.description||'No description supplied by the search provider.')+'</div></td><td>'+esc(item.backlink_type)+'</td><td><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Open ↗</a><div style="margin-top:7px"><button class="btn secondary small" data-save-index="'+index+'" onclick="saveDirectProspect('+index+')" '+(saved?'disabled':'')+'>'+(saved?'Saved':'Save opportunity')+'</button></div></td></tr>';
+     }).join('')+'</tbody></table></div>';
+   }
+   status.textContent='Backlink opportunity search complete. '+directBacklinkResults.length+' unverified submission platforms returned.';
+   loadDirectSavedProspects();
+  }
+ }catch(error){
+  resultBox.innerHTML='<div class="notice">'+esc(error.message||'Could not search backlink data.')+'</div>';
+  status.textContent=error.message||'Backlink search failed.';
+ }finally{
+  button.disabled=false;button.textContent=defaultButton;
+ }
+}
+function exportDirectBacklinkResults(){
+ if(!directBacklinkResults.length){document.getElementById('direct-backlink-status').textContent='Run a backlink search first.';return;}
+ let rows;
+ if(directBacklinkMode==='existing'){
+  rows=[['Referring domain','OpenPageScore','PageRank Score','Crawl Priority','Last seen'],
+   ...directBacklinkResults.map(x=>[x.domain,x.openpage_score,x.pagerank_score,x.crawl_priority,x.last_seen])];
+ }else if(directBacklinkMode==='gap'){
+  rows=[['Referring domain','Competitor count','Competitors linked','OpenPageScore','PageRank Score','Last seen'],
+   ...directBacklinkResults.map(x=>[x.domain,x.count,(x.links_to||[]).join('; '),x.openpage_score,x.pagerank_score,x.last_seen])];
+ }else{
+  rows=[['Platform','Website URL','Domain','Type','Access','Best for','How to submit','Link note','Source'],
+   ...directBacklinkResults.map(x=>[x.name||x.title,x.url,x.domain,x.backlink_type||x.category,x.access,x.best_for||x.description,x.how_to,x.link_note,x.source])];
+ }
+ const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+ const link=document.createElement('a'),objectUrl=URL.createObjectURL(blob);
+ link.href=objectUrl;
+ link.download=directBacklinkMode==='existing'?'existing-referring-domains.csv':directBacklinkMode==='gap'?'competitor-link-gap.csv':'publisher-opportunities.csv';
+ document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(objectUrl);
+}
+let healthTestActive=false,healthTestStopRequested=false,healthTestController=null;
+function stopHealthTest(){
+ if(!healthTestActive)return;
+ healthTestStopRequested=true;
+ if(healthTestController)healthTestController.abort();
+ document.getElementById('health-test-message').textContent='Stopping test…';
+}
+async function startHealthTest(){
+ if(healthTestActive)return;
+ const target=document.getElementById('health-test-url').value.trim();
+ const count=Number(document.getElementById('health-test-count').value);
+ const message=document.getElementById('health-test-message');
+ let parsed;
+ try{parsed=new URL(target);}catch(_){message.textContent='Paste a valid website URL, including https://';return;}
+ if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){
+  message.textContent='Enter a valid public website URL beginning with https://';return;
+ }
+ if(!Number.isInteger(count)||count<1||count>5){
+  message.textContent='Enter a whole number from 1 to 5.';return;
+ }
+ healthTestActive=true;
+ healthTestStopRequested=false;
+ const startButton=document.getElementById('health-test-start');
+ const stopButton=document.getElementById('health-test-stop');
+ startButton.disabled=true;stopButton.disabled=false;
+ document.getElementById('health-test-status').textContent='Running';
+ document.getElementById('health-test-completed').textContent='0';
+ document.getElementById('health-test-failed').textContent='0';
+ document.getElementById('health-test-average').textContent='—';
+ document.getElementById('health-test-results').innerHTML='<div class="empty">Checking '+esc(parsed.hostname)+'…</div>';
+ const rows=[],times=[];let completed=0,failed=0;
+ for(let i=1;i<=count;i++){
+  if(healthTestStopRequested)break;
+  try{
+   healthTestController=new AbortController();
+   const response=await fetch('/api/traffic-test/check?url='+encodeURIComponent(parsed.toString()),{
+    method:'GET',cache:'no-store',signal:healthTestController.signal
+   });
+   const data=await response.json();
+   if(!response.ok)throw new Error(data.detail||'Website check failed.');
+   const latency=Number(data.latency_ms);
+   if(data.ok){completed++;if(Number.isFinite(latency))times.push(latency);}
+   else failed++;
+   rows.push({number:i,result:data.ok?'PASS':'FAILED',latency:Number.isFinite(latency)?latency:null,status:data.status===null?'No response':'HTTP '+data.status,detail:data.message||''});
+  }catch(error){
+   if(error&&error.name==='AbortError'&&healthTestStopRequested)break;
+   failed++;rows.push({number:i,result:'FAILED',latency:null,status:'Request failed',detail:error&&error.message?error.message:'Could not check website'});
+  }finally{healthTestController=null;}
+  document.getElementById('health-test-completed').textContent=completed;
+  document.getElementById('health-test-failed').textContent=failed;
+  document.getElementById('health-test-average').textContent=times.length?Math.round(times.reduce((sum,value)=>sum+value,0)/times.length)+' ms':'—';
+  document.getElementById('health-test-progress').textContent='Processed '+(completed+failed)+' of '+count+' requested checks.';
+  document.getElementById('health-test-results').innerHTML=
+   '<div class="tablewrap"><table><thead><tr><th>#</th><th>Result</th><th>HTTP status</th><th>Response time</th><th>Details</th></tr></thead><tbody>'+
+   rows.map(row=>'<tr><td>'+row.number+'</td><td><span class="pill '+(row.result==='PASS'?'green':'')+'">'+row.result+'</span></td><td>'+esc(row.status)+'</td><td>'+(row.latency===null?'—':row.latency+' ms')+'</td><td>'+esc(row.detail)+'</td></tr>').join('')+
+   '</tbody></table></div>';
+  message.textContent='Completed check '+(completed+failed)+' of '+count+'.';
+  if(i<count&&!healthTestStopRequested)await new Promise(resolve=>setTimeout(resolve,1500));
+ }
+ healthTestActive=false;healthTestController=null;
+ startButton.disabled=false;stopButton.disabled=true;
+ document.getElementById('health-test-status').textContent=healthTestStopRequested?'Stopped':'Complete';
+ message.textContent=healthTestStopRequested?'Test stopped. '+(completed+failed)+' of '+count+' checks processed.':'Test complete: '+completed+' passed, '+failed+' failed.';
+}
+async function loadCounts(){let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length}function openTrends(){let q=document.getElementById('trendq').value.trim();if(!q)return alert('Enter a topic.');let c=document.getElementById('trendcountry').value;window.open('https://trends.google.com/trends/explore?geo='+c+'&q='+encodeURIComponent(q),'_blank','noopener')}
+loadCounts();loadDirectSavedProspects();updateBacklinkFinderMode();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});
+
+let onPageSeoData=null;
+function clearOnPageSeoWriter(){
+ document.getElementById('onpage-url').value='';
+ document.getElementById('onpage-status').textContent='';
+ document.getElementById('onpagewriter-results').classList.add('hidden');
+ document.getElementById('onpage-page-drafts').innerHTML='';
+ document.getElementById('onpage-failed-pages').innerHTML='';
+ onPageSeoData=null;
+}
+function renderOnPageSeoResults(data){
+ onPageSeoData=data;
+ const summary=data.summary||{},crawl=data.crawl||{},pages=Array.isArray(data.pages)?data.pages:[];
+ document.getElementById('onpagewriter-results').classList.remove('hidden');
+ document.getElementById('onpage-m-pages').textContent=Number(summary.pages_analyzed||0).toLocaleString();
+ document.getElementById('onpage-m-discovered').textContent=Number(summary.pages_discovered||0).toLocaleString();
+ document.getElementById('onpage-m-issues').textContent=Number(summary.pages_with_issues||0).toLocaleString();
+ document.getElementById('onpage-m-failed').textContent=Number(summary.failed_pages||0).toLocaleString();
+ document.getElementById('onpage-m-avg-score').textContent=Number(summary.average_seo_score||0).toLocaleString()+'/100';
+ document.getElementById('onpage-m-no-title').textContent=Number(summary.pages_with_missing_title||0).toLocaleString();
+ document.getElementById('onpage-m-no-meta').textContent=Number(summary.pages_with_missing_description||0).toLocaleString();
+ document.getElementById('onpage-m-duplicates').textContent=(Number(summary.duplicate_titles||0)+Number(summary.duplicate_descriptions||0)).toLocaleString();
+ document.getElementById('onpage-m-no-h1').textContent=Number(summary.pages_missing_h1||0).toLocaleString();
+ document.getElementById('onpage-m-no-alt').textContent=Number(summary.pages_missing_alt||0).toLocaleString();
+ document.getElementById('onpage-m-duplicate-titles').textContent=Number(summary.duplicate_titles||0).toLocaleString();
+ document.getElementById('onpage-m-duplicate-meta').textContent=Number(summary.duplicate_descriptions||0).toLocaleString();
+ document.getElementById('onpage-m-keyword-ideas').textContent=Number(summary.google_keyword_suggestions||0).toLocaleString();
+ const market=data.keyword_target||{};
+ const countryLabels={in:'India',us:'United States',gb:'United Kingdom',ca:'Canada',au:'Australia',de:'Germany',sg:'Singapore',ae:'UAE'};
+ document.getElementById('onpage-m-keyword-market').textContent=(countryLabels[market.country]||String(market.country||'India').toUpperCase())+' · '+String(market.language||'en').toUpperCase();
+ document.getElementById('onpage-caption').textContent=(data.root_host||data.site||'Website')+' · '+pages.length+' page drafts generated · Click a page to review its copy.';
+ const checked=(crawl.sitemaps_checked||[]).length;
+ document.getElementById('onpage-coverage').textContent=
+  (crawl.coverage_note||'Crawl coverage details were not returned.')+
+  ' Sitemap files checked: '+checked+'. Robots.txt HTTP status: '+(crawl.robots_txt_status??'not available')+'.';
+ document.getElementById('onpage-page-drafts').innerHTML=pages.map((page,index)=>{
+  const d=page.draft||{},r=d.recommended||{},c=d.current||{};
+  const issues=Array.isArray(d.issues)?d.issues:[];
+  const path=(()=>{try{return new URL(page.url).pathname||'/'}catch(_){return page.url}})();
+  const field=(label,value)=>'<div class="check"><div style="min-width:0;width:100%"><b>'+esc(label)+'</b><div class="hint" style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px">'+esc(value||'Not available')+'</div></div></div>';
+  const issueHtml=issues.length?'<ul>'+issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<span class="pass">No obvious issues found by this HTML check. Review content quality manually.</span>';
+  const imageAlt=(Array.isArray(r.image_alt_suggestions)?r.image_alt_suggestions:[]).map((x,i)=>(i+1)+'. '+(x.image_url||'Image URL not found')+'\nSuggested ALT: '+(x.suggested_alt||'Inspect the image and write accurate alt text')+'\n'+(x.note||'')).join('\n\n');
+  const internalLinks=(Array.isArray(r.internal_link_suggestions)?r.internal_link_suggestions:[]).map((x,i)=>(i+1)+'. '+x.target_url+'\nAnchor: '+x.anchor_text+'\n'+x.relationship+' · '+(x.existing_link?'Already linked':'Suggested link to add')).join('\n\n');
+  const keywordRows=(Array.isArray((d.keyword_research||{}).suggestions)?d.keyword_research.suggestions:[]);
+  const keywordTable=keywordRows.length?
+   '<div class="tablewrap"><table style="min-width:600px"><thead><tr><th>Keyword idea</th><th>Group</th><th>Intent</th><th>Relevance</th><th>Source</th></tr></thead><tbody>'+
+   keywordRows.map(x=>'<tr><td><b>'+esc(x.keyword)+'</b></td><td>'+esc(x.group)+'</td><td>'+esc(x.intent)+'</td><td><span class="pill">'+esc(x.relevance_label||'Related')+'</span></td><td>'+esc(x.source)+'</td></tr>').join('')+
+   '</tbody></table></div>':
+   '<div class="empty">No external autocomplete suggestions were returned for this page. Existing page headings and the primary topic are still available for review.</div>';
+  const keywordSection='<div style="margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px"><div class="paneltitle">Keyword opportunities for this page <span class="pill">'+keywordRows.length+' ideas</span></div><div class="hint">'+esc((d.keyword_research||{}).notice||'Suggestions are matched against this page.')+'</div>'+keywordTable+'</div>';
+  const body=keywordSection+
+   field('Primary focus keyword',d.focus_keyword)+
+   field('Secondary keyword ideas',(Array.isArray(d.secondary_keywords)?d.secondary_keywords:[]).join(', '))+
+   field('Likely search intent',d.search_intent)+
+   field('Recommended URL slug (review before changing)',r.slug)+
+   field('Recommended H1 (main keyword + location)',r.h1)+
+   field('H1 format',r.h1_pattern||'Main topic / target keyword')+
+   field('Why this H1 is recommended',r.h1_reason)+
+   field('Page evidence used for this H1',r.h1_basis)+
+   field('Draft introduction paragraph',r.intro_paragraph)+
+   field('Suggested H2 outline',(Array.isArray(r.h2_outline)?r.h2_outline:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
+   field('Suggested H3 outline',(Array.isArray(r.h3_outline)?r.h3_outline:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
+   field('FAQ questions to consider',(Array.isArray(r.faq_questions)?r.faq_questions:[]).map((x,i)=>(i+1)+'. '+x).join('\n'))+
+   field('Image ALT text ideas',imageAlt||'No missing ALT attributes were found, or no safe filename-based suggestion could be made.')+
+   field('Internal-link opportunities',internalLinks||'No clearly related analyzed page was found. Review the site navigation and contextual links manually.')+
+   field('Recommended Open Graph title',r.og_title)+
+   field('Recommended Open Graph description',r.og_description)+
+   field('Current canonical URL',c.canonical)+
+   field('Existing schema types',(Array.isArray(c.schema_types)?c.schema_types:[]).join(', ')||'No JSON-LD schema type detected')+
+   field('Suggested WebPage JSON-LD',r.schema_jsonld)+
+   '<div class="check"><div style="min-width:0;width:100%"><b>On-page actions</b><div class="hint">'+issueHtml+'</div></div></div>'+
+   '<div class="hint">Current page: '+Number(page.word_count||0)+' visible words · '+Number(page.internal_links||0)+' internal links · '+Number(page.images_missing_alt||0)+' images missing alt attributes · Audit diagnostic: '+(page.score??'—')+'/100</div>';
+  return '<details class="card" style="margin:12px 0;padding:0"><summary style="cursor:pointer;padding:16px;list-style:inside"><b>'+esc(path)+'</b> <span class="pill">'+esc(page.source||'Discovered page')+'</span> <span class="pill">'+issues.length+' review items</span><div class="hint" style="margin:6px 0 0;overflow-wrap:anywhere">'+esc(page.url)+'</div></summary><div style="padding:0 16px 16px">'+field('Current SEO title',c.title)+field('Recommended SEO title',r.title)+field('Current meta description',c.meta_description)+field('Recommended meta description',r.meta_description)+body+'<div class="formrow"><button class="btn secondary small" onclick="copyOnPageDraft('+index+')">Copy this page draft</button></div></div></details>';
+ }).join('')||'<div class="empty">No pages were returned.</div>';
+ const failed=Array.isArray(data.failed_pages)?data.failed_pages:[];
+ document.getElementById('onpage-failed-pages').innerHTML=failed.length?
+  '<div class="paneltitle" style="margin-top:18px">Pages that could not be fetched ('+failed.length+')</div><div class="hint">'+failed.map(x=>'<div style="margin:6px 0;overflow-wrap:anywhere"><b>'+esc(x.url)+'</b> — '+esc(x.error)+'</div>').join('')+'</div>':'';
+}
+function onPageDraftText(page){
+ const d=page.draft||{},r=d.recommended||{},c=d.current||{};
+ return [
+  'PAGE URL: '+page.url,
+  'FOCUS KEYWORD / TOPIC: '+(d.focus_keyword||''),
+  'SECONDARY KEYWORD IDEAS: '+(d.secondary_keywords||[]).join(', '),
+  'KEYWORD OPPORTUNITIES:\n'+((d.keyword_research||{}).suggestions||[]).map((x,i)=>(i+1)+'. '+x.keyword+' | '+x.group+' | '+x.intent+' | '+x.relevance_label+' | '+x.source).join('\n'),
+  'KEYWORD MARKET: '+((d.keyword_research||{}).country||'in')+' / '+((d.keyword_research||{}).language||'en'),
+  'SEARCH INTENT: '+(d.search_intent||''),
+  'CURRENT URL SLUG: '+(c.slug||''),
+  'RECOMMENDED URL SLUG: '+(r.slug||''),
+  'CURRENT TITLE: '+(c.title||'Missing'),
+  'RECOMMENDED TITLE: '+(r.title||''),
+  'CURRENT META DESCRIPTION: '+(c.meta_description||'Missing'),
+  'RECOMMENDED META DESCRIPTION: '+(r.meta_description||''),
+  'RECOMMENDED H1 (VISIBLE PAGE HEADING): '+(r.h1||''),
+  'H1 FORMAT: '+(r.h1_pattern||'Main topic / target keyword'),
+  'H1 RECOMMENDATION RATIONALE: '+(r.h1_reason||''),
+  'H1 PAGE EVIDENCE: '+(r.h1_basis||''),
+  'DRAFT INTRODUCTION: '+(r.intro_paragraph||''),
+  'SUGGESTED H2 OUTLINE:\n'+(r.h2_outline||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
+  'SUGGESTED H3 OUTLINE:\n'+(r.h3_outline||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
+  'IMAGE ALT IDEAS:\n'+(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' | '+(x.suggested_alt||'Review image manually')).join('\n'),
+  'INTERNAL LINK IDEAS:\n'+(r.internal_link_suggestions||[]).map(x=>x.target_url+' | '+x.anchor_text+' | '+(x.existing_link?'Existing':'Suggested')).join('\n'),
+  'OPEN GRAPH TITLE: '+(r.og_title||''),
+  'OPEN GRAPH DESCRIPTION: '+(r.og_description||''),
+  'SUGGESTED WEBPAGE JSON-LD:\n'+(r.schema_jsonld||''),
+  'FAQ IDEAS:\n'+(r.faq_questions||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),
+  'ON-PAGE ACTIONS:\n'+(d.issues||[]).map((x,i)=>(i+1)+'. '+x).join('\n')
+ ].join('\n\n');
+}
+async function copyOnPageDraft(index){
+ const page=onPageSeoData&&onPageSeoData.pages?onPageSeoData.pages[index]:null;
+ if(!page)return;
+ const value=onPageDraftText(page);
+ try{
+  if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(value);
+  else{const box=document.createElement('textarea');box.value=value;document.body.appendChild(box);box.select();document.execCommand('copy');box.remove();}
+  document.getElementById('onpage-status').textContent='Copied SEO draft for '+page.url;
+ }catch(_){document.getElementById('onpage-status').textContent='Could not copy automatically. Select the text in the page details.';}
+}
+
+function downloadOnPageH1Csv(){
+ if(!onPageSeoData||!Array.isArray(onPageSeoData.pages)||!onPageSeoData.pages.length){
+  document.getElementById('onpage-status').textContent='Analyze a website first.';return;
+ }
+ const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
+ const rows=[['Page URL','Current H1','Recommended H1','H1 format','Reason','Evidence used']];
+ onPageSeoData.pages.forEach(page=>{
+  const r=(page.draft||{}).recommended||{},c=(page.draft||{}).current||{};
+  rows.push([page.url,(c.h1||[]).join(' | '),r.h1,r.h1_pattern,r.h1_reason,r.h1_basis]);
+ });
+ const csv='\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\r\n');
+ download(csv,'on-page-h1-recommendations.csv','text/csv;charset=utf-8;');
+ document.getElementById('onpage-status').textContent='Downloaded H1 recommendations for '+onPageSeoData.pages.length+' pages.';
+}
+
+function exportOnPageSeoCsv(){
+ if(!onPageSeoData||!Array.isArray(onPageSeoData.pages)||!onPageSeoData.pages.length){
+  document.getElementById('onpage-status').textContent='Analyze a website first.';return;
+ }
+ const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
+ const rows=[['Page URL','Discovery source','SEO score','Focus keyword','Secondary keywords','Keyword ideas','Keyword groups and intent','Search intent','Keyword market','Current slug','Suggested slug','Current title','Recommended title','Current meta description','Recommended meta description','Current H1','Recommended H1','H1 format','H1 recommendation rationale','H1 page evidence','Suggested H2 outline','Suggested H3 outline','Draft introduction','Image ALT ideas','Internal link ideas','Open Graph title','Open Graph description','WebPage JSON-LD','FAQ ideas','On-page actions']];
+ onPageSeoData.pages.forEach(page=>{
+  const d=page.draft||{},r=d.recommended||{},c=d.current||{};
+  rows.push([page.url,page.source,page.score,d.focus_keyword,(d.secondary_keywords||[]).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword).join(' | '),((d.keyword_research||{}).suggestions||[]).map(x=>x.keyword+' ['+x.group+' / '+x.intent+' / '+x.source+']').join(' | '),d.search_intent,((d.keyword_research||{}).country||'')+'/'+((d.keyword_research||{}).language||''),c.slug,r.slug,c.title,r.title,c.meta_description,r.meta_description,(c.h1||[]).join(' | '),r.h1,r.h1_pattern,r.h1_reason,r.h1_basis,(r.h2_outline||[]).join(' | '),(r.h3_outline||[]).join(' | '),r.intro_paragraph,(r.image_alt_suggestions||[]).map(x=>(x.image_url||'')+' => '+(x.suggested_alt||'manual review')).join(' | '),(r.internal_link_suggestions||[]).map(x=>x.target_url+' => '+x.anchor_text).join(' | '),r.og_title,r.og_description,r.schema_jsonld,(r.faq_questions||[]).join(' | '),(d.issues||[]).join(' | ')]);
+ });
+ download(rows.map(row=>row.map(cell).join(',')).join('\r\n'),'on-page-seo-writer-all-pages.csv','text/csv;charset=utf-8;');
+}
+async function runOnPageSeoWriter(){
+ const url=document.getElementById('onpage-url').value.trim();
+ const limit=Number(document.getElementById('onpage-max-pages').value);
+ const status=document.getElementById('onpage-status');
+ const button=document.getElementById('onpage-run');
+ if(!url){status.textContent='Paste your website URL first.';document.getElementById('onpage-url').focus();return;}
+ let parsed;
+ try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
+ if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
+ button.disabled=true;button.textContent='Analyzing pages…';
+ status.textContent='Checking sitemaps and internal links, then collecting localized keyword suggestions for every discovered page. This can take longer for large websites.';
+ document.getElementById('onpagewriter-results').classList.remove('hidden');
+ document.getElementById('onpage-page-drafts').innerHTML='<div class="empty">Crawling public HTML pages. Please keep this page open until the report appears.</div>';
+ try{
+  const country=document.getElementById('onpage-country').value;
+  const language=document.getElementById('onpage-language').value;
+  const query='/api/onpage-seo-writer?url='+encodeURIComponent(parsed.toString())+
+   '&max_pages='+encodeURIComponent(limit)+'&country='+encodeURIComponent(country)+'&language='+encodeURIComponent(language);
+  const response=await fetch(query,{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Could not analyze this website.');
+  renderOnPageSeoResults(data);
+  status.textContent='Complete: generated '+Number(data.summary&&data.summary.pages_analyzed||0)+' page-specific SEO drafts.';
+ }catch(error){
+  document.getElementById('onpagewriter-results').classList.add('hidden');
+  status.textContent=error.message||'Could not analyze this website.';
+ }finally{
+  button.disabled=false;button.textContent='Analyze website and write SEO drafts';
+ }
+}
+
+
+let socialMediaFile=null,socialMediaPreviewUrl='',socialContentData=null,socialContentVariation=0;
+function previewSocialMediaFile(){
+ const input=document.getElementById('socialmedia-file');
+ const file=input&&input.files?input.files[0]:null;
+ socialMediaFile=file||null;
+ const box=document.getElementById('socialmedia-preview');
+ if(socialMediaPreviewUrl){URL.revokeObjectURL(socialMediaPreviewUrl);socialMediaPreviewUrl='';}
+ if(!file){box.classList.add('hidden');box.innerHTML='';return;}
+ if(file.size>14*1024*1024){
+  box.classList.remove('hidden');box.innerHTML='<div class="notice">This file is larger than 14 MB. Please compress or export a shorter video.</div>';return;
+ }
+ socialMediaPreviewUrl=URL.createObjectURL(file);
+ const size=(file.size/1024/1024).toFixed(2)+' MB';
+ const media=file.type.startsWith('video/')
+  ?'<video controls playsinline muted style="max-width:100%;max-height:320px;border-radius:10px;background:#111" src="'+socialMediaPreviewUrl+'"></video>'
+  :'<img alt="Selected post preview" style="max-width:100%;max-height:320px;border-radius:10px;object-fit:contain" src="'+socialMediaPreviewUrl+'">';
+ box.classList.remove('hidden');
+ box.innerHTML='<div class="card" style="padding:12px"><div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">'+media+'<div><b>'+esc(file.name)+'</b><div class="hint">'+size+' · '+esc(file.type||'Media file')+'</div><div class="hint">This is the file that will be analyzed.</div></div></div></div>';
+}
+function socialText(value){
+ if(Array.isArray(value))return value.map(x=>String(x)).join(', ');
+ if(value===null||value===undefined)return '';
+ if(typeof value==='object')return JSON.stringify(value,null,2);
+ return String(value);
+}
+function socialOutputCard(title,key,value){
+ const text=socialText(value);
+ if(!text.trim())return '';
+ return '<div class="card" style="padding:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b>'+esc(title)+'</b><button class="btn secondary small" onclick="copySocialMediaField(\''+key+'\')">Copy</button></div><div style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;margin-top:9px">'+esc(text)+'</div></div>';
+}
+function renderSocialMediaResults(result){
+ socialContentData=result;
+ const h=result.hashtags||{};
+ const blocks=[
+  socialOutputCard('What the media contains','media_summary',result.media_summary),
+  socialOutputCard('Primary topic','primary_topic',result.primary_topic),
+  socialOutputCard('Content type','content_type',result.content_type),
+  socialOutputCard('Short one-line caption','short_line',result.short_line),
+  socialOutputCard('Opening hook','hook',result.hook),
+  socialOutputCard('SEO title','seo_title',result.seo_title),
+  socialOutputCard('SEO description','seo_description',result.seo_description),
+  socialOutputCard('Instagram caption','instagram_caption',result.instagram_caption),
+  socialOutputCard('Facebook caption','facebook_caption',result.facebook_caption),
+  socialOutputCard('YouTube title','youtube_title',result.youtube_title),
+  socialOutputCard('YouTube description','youtube_description',result.youtube_description),
+  socialOutputCard('LinkedIn caption','linkedin_caption',result.linkedin_caption),
+  socialOutputCard('TikTok caption','tiktok_caption',result.tiktok_caption),
+  socialOutputCard('Threads post','threads_post',result.threads_post),
+  socialOutputCard('WhatsApp Status','whatsapp_status',result.whatsapp_status),
+  socialOutputCard('X post','x_post',result.x_post),
+  socialOutputCard('Pinterest description','pinterest_description',result.pinterest_description),
+  socialOutputCard('Call to action','call_to_action',result.call_to_action),
+  socialOutputCard('Image accessibility ALT text','alt_text',result.alt_text),
+  socialOutputCard('SEO keywords','seo_keywords',result.seo_keywords),
+  socialOutputCard('SEO tags','seo_tags',result.seo_tags),
+  socialOutputCard('Instagram hashtags','hashtags.instagram',h.instagram),
+  socialOutputCard('Facebook hashtags','hashtags.facebook',h.facebook),
+  socialOutputCard('YouTube hashtags','hashtags.youtube',h.youtube),
+  socialOutputCard('LinkedIn hashtags','hashtags.linkedin',h.linkedin),
+  socialOutputCard('TikTok hashtags','hashtags.tiktok',h.tiktok),
+  socialOutputCard('Threads hashtags','hashtags.threads',h.threads),
+  socialOutputCard('X hashtags','hashtags.x',h.x),
+  socialOutputCard('Pinterest hashtags','hashtags.pinterest',h.pinterest),
+  socialOutputCard('Hashtag relevance note','hashtag_note',result.hashtag_note)
+ ].filter(Boolean);
+ document.getElementById('socialmedia-output').innerHTML=blocks.join('')||'<div class="empty">The AI did not return any copy. Generate a new version.</div>';
+ document.getElementById('socialmedia-results').classList.remove('hidden');
+ document.getElementById('socialmedia-result-caption').textContent='Version '+(result.variation||socialContentVariation)+' · Model: '+(result.model_used||'Gemini')+' · '+(result.media&&result.media.filename?result.media.filename:'Uploaded media')+' · '+(result.generated_at||'');
+ document.getElementById('socialmedia-new').disabled=false;
+}
+function socialMediaFullText(){
+ const d=socialContentData||{},h=d.hashtags||{};
+ const sections=[
+  ['MEDIA SUMMARY',d.media_summary],['PRIMARY TOPIC',d.primary_topic],['SHORT LINE',d.short_line],['HOOK',d.hook],
+  ['SEO TITLE',d.seo_title],['SEO DESCRIPTION',d.seo_description],
+  ['INSTAGRAM CAPTION',d.instagram_caption],['FACEBOOK CAPTION',d.facebook_caption],
+  ['YOUTUBE TITLE',d.youtube_title],['YOUTUBE DESCRIPTION',d.youtube_description],
+  ['LINKEDIN CAPTION',d.linkedin_caption],['TIKTOK CAPTION',d.tiktok_caption],['THREADS POST',d.threads_post],['WHATSAPP STATUS',d.whatsapp_status],['X POST',d.x_post],['PINTEREST DESCRIPTION',d.pinterest_description],
+  ['CALL TO ACTION',d.call_to_action],['ALT TEXT',d.alt_text],
+  ['SEO KEYWORDS',(d.seo_keywords||[]).join(', ')],['SEO TAGS',(d.seo_tags||[]).join(', ')],
+  ['INSTAGRAM HASHTAGS',(h.instagram||[]).join(' ')],['FACEBOOK HASHTAGS',(h.facebook||[]).join(' ')],
+  ['YOUTUBE HASHTAGS',(h.youtube||[]).join(' ')],['LINKEDIN HASHTAGS',(h.linkedin||[]).join(' ')],
+  ['TIKTOK HASHTAGS',(h.tiktok||[]).join(' ')],['THREADS HASHTAGS',(h.threads||[]).join(' ')],
+  ['X HASHTAGS',(h.x||[]).join(' ')],['PINTEREST HASHTAGS',(h.pinterest||[]).join(' ')],
+  ['HASHTAG NOTE',d.hashtag_note],['HASHTAG STATUS',d.hashtag_status],['MODEL USED',d.model_used],['MODELS TRIED',(d.models_tried||[]).join(', ')]
+ ];
+ return sections.filter(x=>x[1]&&socialText(x[1]).trim()).map(x=>x[0]+'\n'+socialText(x[1])).join('\n\n');
+}
+async function copySocialMediaText(text){
+ try{
+  if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(text);
+  else{const box=document.createElement('textarea');box.value=text;document.body.appendChild(box);box.select();document.execCommand('copy');box.remove();}
+  document.getElementById('socialmedia-status').textContent='Copied to clipboard.';
+ }catch(_){document.getElementById('socialmedia-status').textContent='Copy failed. Select the text and copy it manually.';}
+}
+function copySocialMediaField(key){
+ let value=socialContentData||{};
+ key.split('.').forEach(part=>{value=value&&value[part]!==undefined?value[part]:'';});
+ copySocialMediaText(socialText(value));
+}
+function copySocialMediaAll(){copySocialMediaText(socialMediaFullText());}
+function downloadSocialMediaPack(){
+ const value=socialMediaFullText();
+ if(!value){document.getElementById('socialmedia-status').textContent='Generate the content pack first.';return;}
+ const blob=new Blob([value],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob);
+ const a=document.createElement('a');a.href=url;a.download='social-media-seo-content-pack.txt';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+ document.getElementById('socialmedia-status').textContent='Downloaded the content pack.';
+}
+async function runSocialMediaGenerator(isNewVersion=false){
+ const status=document.getElementById('socialmedia-status'),button=document.getElementById('socialmedia-generate'),newButton=document.getElementById('socialmedia-new');
+ if(!socialMediaFile){status.textContent='Choose an image or video first.';document.getElementById('socialmedia-file').focus();return;}
+ if(socialMediaFile.size>14*1024*1024){status.textContent='The file is larger than 14 MB. Compress it and try again.';return;}
+ const form=new FormData();
+ form.append('file',socialMediaFile,socialMediaFile.name);
+ form.append('context',document.getElementById('socialmedia-context').value.trim());
+ form.append('audience',document.getElementById('socialmedia-audience').value.trim()||'General audience');
+ form.append('language',document.getElementById('socialmedia-language').value);
+ form.append('region',document.getElementById('socialmedia-region').value);
+ form.append('objective',document.getElementById('socialmedia-objective').value);
+ form.append('tone',document.getElementById('socialmedia-tone').value);
+ socialContentVariation=isNewVersion?socialContentVariation+1:1;
+ form.append('variation',String(socialContentVariation));
+ button.disabled=true;newButton.disabled=true;button.textContent='Analyzing media…';
+ status.textContent=isNewVersion?'Analyzing the same media and creating a different creative version…':'Uploading media and analyzing the content, then preparing platform-specific copy…';
+ document.getElementById('socialmedia-results').classList.add('hidden');
+ try{
+  const response=await fetch('/api/social-content-generator',{method:'POST',body:form});
+  const data=await response.json().catch(()=>({detail:'The server returned an unreadable response.'}));
+  if(!response.ok)throw new Error(data.detail||'Media analysis failed.');
+  renderSocialMediaResults(data.result||{});
+  status.textContent='Complete. Version '+socialContentVariation+' generated from the uploaded media.';
+ }catch(error){status.textContent=error.message||'Could not generate the content pack. Please try again.';}
+ finally{button.disabled=false;newButton.disabled=!socialContentData;button.textContent='Generate SEO content again';}
+}
+function resetSocialMediaGenerator(){
+ document.getElementById('socialmedia-file').value='';socialMediaFile=null;socialContentData=null;socialContentVariation=0;
+ if(socialMediaPreviewUrl){URL.revokeObjectURL(socialMediaPreviewUrl);socialMediaPreviewUrl='';}
+ document.getElementById('socialmedia-preview').classList.add('hidden');
+ document.getElementById('socialmedia-preview').innerHTML='';
+ document.getElementById('socialmedia-results').classList.add('hidden');
+ document.getElementById('socialmedia-output').innerHTML='';
+ document.getElementById('socialmedia-new').disabled=true;
+ document.getElementById('socialmedia-generate').textContent='Analyze media & generate SEO copy';
+ document.getElementById('socialmedia-status').textContent='Ready for a new upload.';
+}
+
+
+function loadSeoToolCompetitors(){
+ document.getElementById('domain-own-url').value='https://ubersuggest.com/en';
+ document.getElementById('domain-competitor-urls').value='https://www.semrush.com\\nhttps://ahrefs.com';
+ document.getElementById('domain-max-pages').value='25';
+ runDomainIntelligence();
+}
+let domainIntelligenceData=null;
+function renderDomainIntelligence(data){
+ domainIntelligenceData=data;
+ const sites=data.sites||[],own=sites[0]||{},peers=sites.slice(1),summary=data.summary||{};
+ const metrics=[
+  ['Your pages scanned',summary.own_pages_scanned||0],
+  ['Competitor pages scanned',summary.competitor_pages_scanned||0],
+  ['Topic gaps found',summary.topic_gaps_found||0],
+  ['Websites analyzed',summary.sites_analyzed||0]
+ ];
+ const metricHtml='<div class="grid" style="margin-bottom:15px">'+metrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const actionBar='<div class="formrow" style="margin-bottom:12px"><button class="btn secondary small" onclick="exportDomainIntelligence()">Export domain comparison CSV</button><button class="btn secondary small" onclick="saveDomainIntelligence()">Save report</button></div>';
+ const metricRows=sites.map(site=>{
+  const m=site.summary||{};
+  return '<tr><td><b>'+esc(site.domain)+'</b><div class="hint">'+esc(site.url)+'</div></td>'+
+   '<td>'+esc(m.pages_scanned||0)+' / '+esc(data.max_pages_per_site||0)+'</td>'+
+   '<td>'+esc(m.average_audit_score===null?'—':m.average_audit_score)+'/100</td>'+
+   '<td>'+esc(m.pages_missing_title||0)+'</td>'+
+   '<td>'+esc(m.pages_missing_meta_description||0)+'</td>'+
+   '<td>'+esc(m.pages_missing_h1||0)+'</td>'+
+   '<td>'+esc(m.duplicate_title_groups||0)+'</td>'+
+   '<td>'+esc(m.pages_noindex||0)+'</td>'+
+   '<td>'+esc(m.pages_with_schema||0)+'</td>'+
+   '<td>'+esc(m.total_words||0).toLocaleString()+'</td></tr>';
+ }).join('');
+ const metricsTable='<div class="card" style="margin-top:15px"><div class="paneltitle">Whole-domain technical comparison</div><div class="sub">Counts are based only on the pages sampled in this run. Scores are internal diagnostics, not Google scores.</div><div class="tablewrap"><table><thead><tr><th>Domain</th><th>Pages</th><th>Average audit</th><th>Missing titles</th><th>Missing descriptions</th><th>Missing H1</th><th>Duplicate title groups</th><th>Noindex pages</th><th>Pages with schema</th><th>Visible words</th></tr></thead><tbody>'+metricRows+'</tbody></table></div></div>';
+ const topicRows=(data.topic_gaps||[]).map(item=>{
+  const examples=(item.examples||[]).map(x=>'<div class="hint"><b>'+esc(x.domain)+'</b> · '+esc(x.evidence)+' · <a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">Open example page</a></div>').join('');
+  return '<tr><td><b>'+esc(item.topic)+'</b></td><td>'+esc((item.competitor_domains||[]).join(', '))+'</td><td>'+esc((item.evidence_levels||[]).join(', '))+'</td><td>'+examples+'</td></tr>';
+ }).join('');
+ const topicsTable='<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor content-topic gaps</div><div class="sub">These phrases appear in competitor page titles or headings but were not found in your sampled pages. They are content ideas, not verified ranking keywords.</div>'+(topicRows?'<div class="tablewrap"><table><thead><tr><th>Topic phrase</th><th>Competitor domains</th><th>Found in</th><th>Evidence</th></tr></thead><tbody>'+topicRows+'</tbody></table></div>':'<div class="empty">No competitor-only heading topics were found in this sample.</div>')+'</div>';
+ const pageRows=peers.flatMap(site=>(site.top_pages||[]).slice(0,5).map(p=>({domain:site.domain,page:p}))).map(x=>
+  '<tr><td>'+esc(x.domain)+'</td><td><a href="'+esc(x.page.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.page.url)+'</a></td><td>'+esc(x.page.title||'Missing title')+'</td><td>'+esc((x.page.h1||[]).join(' · ')||'No H1')+'</td><td>'+esc(x.page.word_count||0)+'</td><td>'+esc(x.page.score===null?'—':x.page.score)+'/100</td></tr>'
+ ).join('');
+ const pagesTable='<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor pages to inspect</div><div class="sub">Sampled competitor pages ordered by visible word count, H2 coverage and internal-link count. This is not a ranking or traffic order.</div>'+(pageRows?'<div class="tablewrap"><table><thead><tr><th>Domain</th><th>Page</th><th>SEO title</th><th>H1</th><th>Visible words</th><th>Audit diagnostic</th></tr></thead><tbody>'+pageRows+'</tbody></table></div>':'<div class="empty">No competitor pages were returned.</div>')+'</div>';
+ const recs=(data.recommendations||[]).map(x=>'<div class="check"><div>'+esc(x)+'</div></div>').join('');
+ const recBox='<div class="card" style="margin-top:15px"><div class="paneltitle">Recommended actions for your website</div>'+(recs||'<div class="empty">No specific actions were produced.</div>')+'</div>';
+ const siteFailures=sites.filter(x=>(x.failures||[]).length).map(site=>'<div class="hint"><b>'+esc(site.domain)+'</b>: '+(site.failures||[]).slice(0,3).map(x=>esc(x.url)+' — '+esc(x.error)).join(' · ')+'</div>').join('');
+ const limitations='<div class="notice" style="margin-top:15px"><b>Data limits:</b> '+esc((data.limitations||[]).join(' '))+'</div>';
+ const failureBox=siteFailures?'<div class="card" style="margin-top:15px"><div class="paneltitle">Pages that could not be fetched</div>'+siteFailures+'</div>':'';
+ document.getElementById('domain-intelligence-results').innerHTML=actionBar+metricHtml+metricsTable+topicsTable+pagesTable+recBox+failureBox+limitations;
+ document.getElementById('domain-intelligence-results').classList.remove('hidden');
+}
+async function runDomainIntelligence(){
+ const own=document.getElementById('domain-own-url').value.trim();
+ const raw=document.getElementById('domain-competitor-urls').value.trim();
+ const status=document.getElementById('domain-intelligence-status');
+ const button=document.getElementById('domain-compare-button');
+ const competitors=raw.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
+ if(!own){status.textContent='Enter your own website domain first.';return;}
+ if(!competitors.length){status.textContent='Enter at least one competitor domain.';return;}
+ if(competitors.length>3){status.textContent='Compare up to three competitor domains.';return;}
+ button.disabled=true;button.textContent='Crawling whole websites…';
+ status.textContent='Checking sitemaps, then sampling public HTML pages from each site. Large or slow websites may take longer.';
+ document.getElementById('domain-intelligence-results').classList.add('hidden');
+ document.getElementById('domain-intelligence-results').innerHTML='<div class="card"><div class="empty">Crawling up to '+document.getElementById('domain-max-pages').value+' pages per website…</div></div>';
+ try{
+  const params=new URLSearchParams({url:own,competitors:competitors.join('\n'),max_pages:document.getElementById('domain-max-pages').value});
+  const response=await fetch('/api/domain-intelligence?'+params.toString(),{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Domain comparison failed.');
+  renderDomainIntelligence(data);
+  status.textContent='Complete: analyzed '+data.summary.sites_analyzed+' website(s) and '+data.summary.own_pages_scanned+' of your pages.';
+ }catch(error){
+  document.getElementById('domain-intelligence-results').innerHTML='<div class="card"><div class="notice">'+esc(error.message||'Could not compare domains.')+'</div></div>';
+  document.getElementById('domain-intelligence-results').classList.remove('hidden');
+  status.textContent=error.message||'Domain comparison failed.';
+ }finally{button.disabled=false;button.textContent='Analyze whole domains';}
+}
+function clearDomainIntelligence(){
+ document.getElementById('domain-own-url').value='';
+ document.getElementById('domain-competitor-urls').value='';
+ document.getElementById('domain-intelligence-status').textContent='';
+ document.getElementById('domain-intelligence-results').classList.add('hidden');
+ document.getElementById('domain-intelligence-results').innerHTML='';
+ domainIntelligenceData=null;
+}
+function exportDomainIntelligence(){
+ if(!domainIntelligenceData){document.getElementById('domain-intelligence-status').textContent='Analyze domains first.';return;}
+ const rows=[['Type','Domain','Page URL','Title or Topic','H1 or Evidence','Metric']];
+ (domainIntelligenceData.sites||[]).forEach(site=>{
+  const m=site.summary||{};
+  rows.push(['Domain summary',site.domain,'','Average audit score', '',m.average_audit_score]);
+  (site.pages||[]).forEach(page=>rows.push(['Scanned page',site.domain,page.url,page.title,(page.h1||[]).join(' | '),page.word_count]));
+ });
+ (domainIntelligenceData.topic_gaps||[]).forEach(item=>{
+  rows.push(['Content gap',(item.competitor_domains||[]).join(' | '),'',item.topic,(item.evidence_levels||[]).join(' | '),item.competitor_domain_count]);
+ });
+ const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
+ download('\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\r\n'),'domain-competitor-intelligence.csv','text/csv;charset=utf-8;');
+}
+async function saveDomainIntelligence(){
+ if(!domainIntelligenceData){document.getElementById('domain-intelligence-status').textContent='Analyze domains first.';return;}
+ try{
+  const response=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'domain-intelligence',label:'Domain comparison: '+domainIntelligenceData.summary.own_domain,report:domainIntelligenceData})});
+  if(!response.ok)throw new Error('Could not save the report.');
+  document.getElementById('domain-intelligence-status').textContent='Domain comparison saved in Saved Research.';
+ }catch(error){document.getElementById('domain-intelligence-status').textContent=error.message;}
+}
+
+</script></body></html>
++Number(data.provider_cost_usd).toFixed(5)+' USD.';
+ const note='<div class="backlink-help" style="margin-top:12px"><b>Target:</b> '+esc(data.target||'')+
+  ' · <b>Provider:</b> '+esc(data.provider||'DataForSEO')+
+  ' · <b>History:</b> '+esc(data.date_from||'')+' to '+esc(data.date_to||'')+
+  '<br><b>Billing:</b> '+esc(cost)+
+  '<br>'+esc(data.timezone_note||'')+
+  '<br>'+esc(data.count_note||'')+'</div>';
+ result.innerHTML=cards+table+note;
+ result.classList.remove('hidden');
+}
 function exportBacklinkExplorer(kind){
  if(!backlinkExplorerData)return;
  const data=backlinkExplorerData;
