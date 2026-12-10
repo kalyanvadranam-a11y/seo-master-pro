@@ -3900,58 +3900,51 @@ class CrawlyBacklinkScanRequest(BaseModel):
     site_url: str
     api_key: str
     previous_snapshot: list[dict] = []
+    competitor_sites: list[str] = []
 
 
-@app.post('/api/backlinks/crawly/scan')
-def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
-    """Fetch Crawly's free public backlink profile and compare with the browser's previous snapshot."""
-    try:
-        domain = normalize_site_domain(request.site_url)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-
-    api_key = (request.api_key or '').strip()
-    if not api_key or len(api_key) > 256:
-        raise HTTPException(400, 'Enter your free Crawly API key. No DataForSEO account or paid balance is used.')
-
-    api_url = 'https://www.getcrawly.com/api/v1/backlinks?' + urlencode({'domain': domain})
-    req = Request(api_url, headers={
+def _crawly_get(domain: str, endpoint: str, api_key: str):
+    """Call one documented Crawly free API endpoint."""
+    url = 'https://www.getcrawly.com/api/v1/' + endpoint + '?' + urlencode({'domain': domain})
+    req = Request(url, headers={
         'Authorization': 'Bearer ' + api_key,
         'Accept': 'application/json',
-        'User-Agent': 'SEO-Master-Pro/1.4 (free backlink snapshot monitor)'
+        'User-Agent': 'SEO-Master-Pro/1.5 (free backlink audit)'
     })
     try:
         with urlopen(req, timeout=30) as response:
             payload = json.loads(response.read(5_000_000).decode('utf-8', 'replace'))
     except HTTPError as exc:
         if exc.code == 401:
-            raise HTTPException(401, 'Crawly rejected the API key. Generate or copy the free key from https://www.getcrawly.com/api.')
+            raise HTTPException(401, 'Crawly rejected the API key. Check the free key from https://www.getcrawly.com/api.')
         if exc.code == 429:
-            raise HTTPException(429, 'Crawly free API limit reached (100 requests per day). Try again after the quota resets.')
+            raise HTTPException(429, 'Crawly free API limit reached (100 requests per day shared across its endpoints).')
         detail = ''
         try:
             body = json.loads(exc.read(20000).decode('utf-8', 'replace'))
             detail = str(body.get('error') or body.get('message') or '') if isinstance(body, dict) else ''
         except Exception:
             pass
-        raise HTTPException(502, 'Crawly returned HTTP ' + str(exc.code) + (': ' + detail[:180] if detail else '.'))
+        raise HTTPException(502, 'Crawly ' + endpoint + ' request returned HTTP ' + str(exc.code) + (': ' + detail[:180] if detail else '.'))
     except (URLError, TimeoutError, socket.timeout):
         raise HTTPException(502, 'Could not reach Crawly. Try the free backlink scan again.')
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(502, 'Crawly returned an unreadable response.')
-
     if not isinstance(payload, dict):
         raise HTTPException(502, 'Crawly returned an unexpected response.')
     if payload.get('error'):
         raise HTTPException(502, 'Crawly error: ' + str(payload.get('error'))[:220])
+    return payload
 
+
+def _crawly_profile(payload: dict):
     summary = payload.get('summary') if isinstance(payload.get('summary'), dict) else {}
     backlink_block = payload.get('backlinks') if isinstance(payload.get('backlinks'), dict) else {}
     raw_rows = backlink_block.get('backlinks') or []
     if not isinstance(raw_rows, list):
-        raise HTTPException(502, 'Crawly did not return a usable backlink list.')
-
-    current = {}
+        raw_rows = []
+    domain_rows = {}
+    detail_rows = []
     for row in raw_rows[:10000]:
         if not isinstance(row, dict):
             continue
@@ -3962,7 +3955,80 @@ def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
             link_count = max(0, int(row.get('link_count') or 0))
         except (TypeError, ValueError):
             link_count = 0
-        current[source_domain] = link_count
+        domain_rows[source_domain] = max(domain_rows.get(source_domain, 0), link_count)
+        detail_rows.append({
+            'source_domain': source_domain,
+            'source_url': str(row.get('source_url') or row.get('url') or '').strip() or None,
+            'target_url': str(row.get('target_url') or '').strip() or None,
+            'anchor_text': str(row.get('anchor_text') or '').strip() or None,
+            'link_count': link_count,
+            'domain_rating': row.get('domain_rating'),
+            'pagerank_rank': row.get('pagerank_rank'),
+            'link_type': row.get('link_type'),
+            'follow': row.get('follow'),
+            'first_seen': row.get('first_seen'),
+            'last_seen': row.get('last_seen')
+        })
+    try:
+        total_links = int(summary.get('total_links') if summary.get('total_links') is not None else backlink_block.get('total') or sum(domain_rows.values()))
+    except (TypeError, ValueError):
+        total_links = sum(domain_rows.values())
+    try:
+        referring_domains = int(summary.get('referring_domains') if summary.get('referring_domains') is not None else len(domain_rows))
+    except (TypeError, ValueError):
+        referring_domains = len(domain_rows)
+    outlink_block = payload.get('outlinks') if isinstance(payload.get('outlinks'), dict) else {}
+    raw_outlinks = outlink_block.get('outlinks') or []
+    outlinks = []
+    if isinstance(raw_outlinks, list):
+        for row in raw_outlinks[:10000]:
+            if not isinstance(row, dict):
+                continue
+            target_domain = str(row.get('target_domain') or '').strip().lower().rstrip('.')
+            if not target_domain:
+                continue
+            try:
+                link_count = max(0, int(row.get('link_count') or 0))
+            except (TypeError, ValueError):
+                link_count = 0
+            outlinks.append({'target_domain': target_domain, 'link_count': link_count})
+    score = payload.get('score') if isinstance(payload.get('score'), dict) else {}
+    ranked_domains = sorted(domain_rows.items(), key=lambda item: (-item[1], item[0]))
+    return {
+        'total_links': total_links,
+        'referring_domains': referring_domains,
+        'domain_rows': domain_rows,
+        'rows': [
+            next((r for r in detail_rows if r['source_domain'] == domain), {
+                'source_domain': domain, 'source_url': None, 'target_url': None,
+                'anchor_text': None, 'link_count': count, 'domain_rating': None,
+                'pagerank_rank': None, 'link_type': None, 'follow': None,
+                'first_seen': None, 'last_seen': None
+            })
+            for domain, count in ranked_domains
+        ],
+        'detail_rows': detail_rows[:1000],
+        'outlinks': outlinks[:1000],
+        'outlinks_total': int(outlink_block.get('total') or len(outlinks)),
+        'score': score
+    }
+
+
+@app.post('/api/backlinks/crawly/scan')
+def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
+    """Free Crawly backlink profile, link gaps, and browser-supplied snapshot comparison."""
+    try:
+        domain = normalize_site_domain(request.site_url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    api_key = (request.api_key or '').strip()
+    if not api_key or len(api_key) > 256:
+        raise HTTPException(400, 'Enter your free Crawly API key. No DataForSEO account or paid balance is used.')
+
+    target_payload = _crawly_get(domain, 'backlinks', api_key)
+    target_profile = _crawly_profile(target_payload)
+    current = target_profile['domain_rows']
 
     previous = {}
     for row in (request.previous_snapshot or [])[:10000]:
@@ -3999,19 +4065,59 @@ def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
                     'change_type': 'increased' if delta > 0 else 'decreased'
                 })
 
-    try:
-        total_links = int(summary.get('total_links') if summary.get('total_links') is not None else backlink_block.get('total') or sum(current.values()))
-    except (TypeError, ValueError):
-        total_links = sum(current.values())
-    try:
-        referring_domains = int(summary.get('referring_domains') if summary.get('referring_domains') is not None else len(current))
-    except (TypeError, ValueError):
-        referring_domains = len(current)
+    competitor_domains = []
+    for raw in (request.competitor_sites or [])[:3]:
+        try:
+            competitor = normalize_site_domain(raw)
+        except ValueError:
+            raise HTTPException(400, 'One of the competitor URLs is invalid: ' + str(raw)[:120])
+        if competitor != domain and competitor not in competitor_domains:
+            competitor_domains.append(competitor)
 
-    rows = [
-        {'source_domain': source_domain, 'link_count': link_count}
-        for source_domain, link_count in sorted(current.items(), key=lambda item: (-item[1], item[0]))
-    ]
+    competitor_profiles = []
+    competitor_link_domains = {}
+    competitor_warnings = []
+    for competitor in competitor_domains:
+        try:
+            profile = _crawly_profile(_crawly_get(competitor, 'backlinks', api_key))
+            competitor_profiles.append({
+                'domain': competitor,
+                'total_links': profile['total_links'],
+                'referring_domains': profile['referring_domains'],
+                'score': profile['score']
+            })
+            for source_domain, count in profile['domain_rows'].items():
+                entry = competitor_link_domains.setdefault(source_domain, {'source_domain': source_domain, 'link_count': 0, 'competitors': []})
+                entry['link_count'] += count
+                entry['competitors'].append(competitor)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                competitor_warnings.append('The free Crawly daily limit was reached during competitor checks. Some competitors could not be scanned.')
+                break
+            competitor_warnings.append('Could not scan ' + competitor + ': ' + str(exc.detail)[:180])
+
+    own_domains = set(current)
+    link_gap = [row for source, row in competitor_link_domains.items() if source not in own_domains]
+    link_gap.sort(key=lambda row: (row['link_count'], row['source_domain']), reverse=True)
+
+    domain_authority = None
+    target_spam_score = None
+    optional_warnings = []
+    try:
+        authority_payload = _crawly_get(domain, 'domain-authority', api_key)
+        domain_authority = {
+            'authority_score': authority_payload.get('authority_score') or authority_payload.get('domain_authority') or authority_payload.get('score', {}).get('authority_score') if isinstance(authority_payload.get('score'), dict) else authority_payload.get('authority_score') or authority_payload.get('domain_authority'),
+            'score': authority_payload.get('score') if isinstance(authority_payload.get('score'), dict) else {},
+            'summary': authority_payload.get('summary') if isinstance(authority_payload.get('summary'), dict) else {}
+        }
+    except HTTPException as exc:
+        optional_warnings.append('Domain authority score unavailable: ' + str(exc.detail)[:160])
+    try:
+        spam_payload = _crawly_get(domain, 'spam-score', api_key)
+        target_spam_score = {'spam_score': spam_payload.get('spam_score'), 'risk': spam_payload.get('risk')}
+    except HTTPException as exc:
+        optional_warnings.append('Spam score unavailable: ' + str(exc.detail)[:160])
+
     changes.sort(key=lambda item: (abs(item['change']), item['source_domain']), reverse=True)
     return {
         'ok': True,
@@ -4019,10 +4125,16 @@ def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
         'provider': 'Crawly Free Backlink API',
         'is_free': True,
         'is_baseline': not has_baseline,
-        'total_links': total_links,
-        'referring_domains': referring_domains,
-        'rows_returned': len(rows),
-        'rows': rows[:1000],
+        'total_links': target_profile['total_links'],
+        'referring_domains': target_profile['referring_domains'],
+        'domain_authority': domain_authority,
+        'spam_score': target_spam_score,
+        'score': target_profile['score'],
+        'rows_returned': len(target_profile['rows']),
+        'rows': target_profile['rows'][:1000],
+        'backlink_details': target_profile['detail_rows'][:1000],
+        'outlinks': target_profile['outlinks'][:1000],
+        'outlinks_total': target_profile['outlinks_total'],
         'snapshot': [{'source_domain': key, 'link_count': value} for key, value in current.items()],
         'new_referring_domains_since_previous_scan': len(new_domains) if has_baseline else None,
         'lost_referring_domains_since_previous_scan': len(lost_domains) if has_baseline else None,
@@ -4031,8 +4143,12 @@ def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
         'new_domains': new_domains[:500],
         'lost_domains': lost_domains[:500],
         'changes': changes[:500],
+        'competitor_profiles': competitor_profiles,
+        'link_gap': link_gap[:1000],
+        'competitor_warnings': competitor_warnings,
+        'optional_warnings': optional_warnings,
         'scanned_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'note': 'Free provider snapshot comparison. Crawly reports per-referring-domain link counts, not individual source-page URLs or link discovery/removal timestamps. Changes are differences between two Crawly index snapshots, not proof that links were created or removed on this calendar date. The first scan only creates the baseline.'
+        'note': 'Free Crawly index comparison. Counts and changes reflect provider snapshots, not guaranteed link creation or removal dates. The first scan creates a baseline. Competitor scans use one free API request per competitor; domain authority and spam score are separate optional free API requests.'
     }
 
 
