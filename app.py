@@ -2738,6 +2738,43 @@ def _read_backlink_rows(filename, raw):
         return rows, headers, 'PDF table/URL extraction'
 
     raise HTTPException(400, 'Supported files: CSV, TSV, TXT, XLSX, Word and PDF.')
+def _backlink_duplicate_key(value):
+    """Normalize source URLs so trivial scheme/www/tracking differences count as the same page."""
+    cleaned = clean_http_url(str(value or ''))
+    if not cleaned:
+        return ''
+    try:
+        parsed = urlparse(cleaned)
+        host = (parsed.hostname or '').lower()
+        if host.startswith('www.'):
+            host = host[4:]
+        try:
+            port = parsed.port
+        except ValueError:
+            port = None
+        if port and not ((parsed.scheme.lower() == 'http' and port == 80) or
+                         (parsed.scheme.lower() == 'https' and port == 443)):
+            host += ':' + str(port)
+        path = re.sub(r'/+', '/', parsed.path or '/')
+        if path != '/':
+            path = path.rstrip('/')
+        ignored_params = {
+            'gclid', 'fbclid', 'dclid', 'msclkid', 'yclid', 'igshid',
+            'mc_cid', 'mc_eid', 'ref_src', 'ref_url'
+        }
+        kept_params = []
+        for key, values in parse_qs(parsed.query, keep_blank_values=True).items():
+            low_key = key.casefold()
+            if low_key.startswith('utm_') or low_key in ignored_params:
+                continue
+            for param_value in values:
+                kept_params.append((key, param_value))
+        query = urlencode(sorted(kept_params), doseq=True)
+        return host + path + (('?' + query) if query else '')
+    except Exception:
+        return cleaned.lower().split('#', 1)[0].rstrip('/')
+
+
 def _backlink_metric_number(value):
     text = str(value or '').strip().lower().replace(',', '').replace(' ', '')
     if not text or text in {'-', '—', 'n/a', 'na', 'not available', 'none'}:
@@ -3224,6 +3261,51 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         })
         analyzed.append(item)
 
+    # Mark repeated source pages across the whole uploaded sheet. Tracking parameters,
+    # fragments, scheme, leading www and trailing slashes are normalized before comparison.
+    duplicate_groups = {}
+    for item in analyzed:
+        duplicate_key = _backlink_duplicate_key(item.get('source_url') or '')
+        item['duplicate_source_key'] = duplicate_key
+        if duplicate_key:
+            duplicate_groups.setdefault(duplicate_key, []).append(item)
+
+    duplicate_source_rows = 0
+    duplicate_source_groups = 0
+    duplicate_group_entries = 0
+    duplicate_rows = []
+    for duplicate_key, group in duplicate_groups.items():
+        if len(group) < 2:
+            for item in group:
+                item['is_duplicate_source_url'] = False
+                item['duplicate_group_size'] = 1
+                item['duplicate_occurrence'] = 1
+            continue
+        duplicate_source_groups += 1
+        duplicate_source_rows += len(group) - 1
+        duplicate_group_entries += len(group)
+        for occurrence, item in enumerate(group, start=1):
+            item['is_duplicate_source_url'] = True
+            item['duplicate_group_size'] = len(group)
+            item['duplicate_occurrence'] = occurrence
+            duplicate_rows.append({
+                'source_url': item.get('source_url') or '',
+                'source_domain': item.get('source_domain') or '',
+                'submitted_date': item.get('submitted_date') or '',
+                'target_url': item.get('target_url') or '',
+                'anchor_text': item.get('anchor_text') or '',
+                'duplicate_group_size': len(group),
+                'duplicate_occurrence': occurrence
+            })
+
+    duplicate_rows.sort(key=lambda item: (
+        str(item.get('source_domain') or ''),
+        str(item.get('source_url') or ''),
+        int(item.get('duplicate_occurrence') or 0)
+    ))
+    unique_source_urls = len(duplicate_groups)
+    duplicate_rows_limit = 2000
+
     order = {'High risk': 0, 'Review': 1, 'Insufficient data': 2, 'No clear red flag': 3}
     analyzed.sort(key=lambda item: (order.get(item['risk_level'], 4), -int(item.get('risk_score') or 0), item['source_domain']))
     return {
@@ -3235,8 +3317,13 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'parser': parser_name,
         'source_rows': len(source_rows),
         'analyzed_backlinks': len(analyzed),
-        'unique_source_urls': len({item['source_url'] for item in analyzed}),
-        'duplicate_source_rows': max(0, len(analyzed) - len({item['source_url'] for item in analyzed})),
+        'unique_source_urls': unique_source_urls,
+        'duplicate_source_rows': duplicate_source_rows,
+        'duplicate_source_groups': duplicate_source_groups,
+        'duplicate_group_entries': duplicate_group_entries,
+        'duplicate_rows_returned': min(len(duplicate_rows), duplicate_rows_limit),
+        'duplicate_rows_truncated': len(duplicate_rows) > duplicate_rows_limit,
+        'duplicate_detection_method': 'Source URL comparison after removing scheme, leading www, fragment, trailing slash and common tracking parameters (utm_*, gclid, fbclid and similar). Extra repeated entries are counted; the first row in each duplicate group is not counted as an extra duplicate.',
         'high_risk_count': high_risk_count,
         'review_count': review_count,
         'low_risk_count': low_risk_count,
@@ -3266,6 +3353,7 @@ async def analyze_backlink_upload(site: str = Form(''), file: UploadFile = File(
         'risk_method': 'Uploaded spam/toxicity scores when present; otherwise, after live verification, a limited check of source-page content, outgoing-link count, anchor text and noindex signals. This is an estimated screening score, not a proprietary third-party toxicity rating.',
         'limits': 'A live link does not prove publisher approval. A submitted URL may be a listing, article, form, search page or confirmation page; page type is shown separately. HTTP 403/451 or a timeout does not prove suspension. JavaScript-rendered links may not be visible to this HTML check. Page views are not available unless the file includes them or an analytics export is supplied.',
         'rows_returned': min(len(analyzed), 1000),
+        'duplicate_rows': duplicate_rows[:duplicate_rows_limit],
         'rows': analyzed[:1000]
     }
 
