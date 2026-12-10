@@ -1147,6 +1147,7 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
                     'h1': report.get('h1') or [],
                     'h2': report.get('h2') or [],
                     'word_count': report.get('word_count') or 0,
+                    'existing_keywords': report.get('existing_keywords') or [],
                     'images_missing_alt': report.get('images_missing_alt') or 0,
                     'internal_links': report.get('internal_links') or 0,
                     'internal_urls': report.get('internal_urls') or [],
@@ -1243,6 +1244,45 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
             # Keep an existing good title when no title rewrite is needed; issues explain remaining work.
             pass
 
+    # Combine observed terms from the actual HTML of all analyzed pages.
+    sitewide_keyword_map = {}
+    for page in pages:
+        for term in page.get('existing_keywords') or []:
+            key = str(term.get('keyword') or '').casefold().strip()
+            if not key:
+                continue
+            aggregate = sitewide_keyword_map.setdefault(key, {
+                'keyword': term.get('keyword') or key,
+                'type': term.get('type') or '',
+                'total_occurrences': 0,
+                'pages_count': 0,
+                'page_urls': [],
+                'placements': set(),
+                'title_pages': 0,
+                'heading_pages': 0,
+                'body_only_pages': 0
+            })
+            aggregate['total_occurrences'] += int(term.get('occurrences') or 0)
+            aggregate['pages_count'] += 1
+            aggregate['placements'].update(term.get('placements') or [])
+            if term.get('in_title'):
+                aggregate['title_pages'] += 1
+            if term.get('in_headings'):
+                aggregate['heading_pages'] += 1
+            if term.get('body_only'):
+                aggregate['body_only_pages'] += 1
+            if len(aggregate['page_urls']) < 6:
+                aggregate['page_urls'].append(page['url'])
+    sitewide_keyword_inventory = list(sitewide_keyword_map.values())
+    for item in sitewide_keyword_inventory:
+        item['placements'] = sorted(item['placements'])
+        item['content_only_opportunity'] = item['title_pages'] == 0 and item['heading_pages'] == 0
+    sitewide_keyword_inventory.sort(key=lambda item: (
+        item['pages_count'], item['total_occurrences'],
+        item['title_pages'] + item['heading_pages'], item['keyword'].casefold()
+    ), reverse=True)
+    sitewide_keyword_inventory = sitewide_keyword_inventory[:200]
+
     if not pages:
         details = failed_pages[:5]
         raise HTTPException(502, 'No pages could be analyzed. The site may block automated requests or return JavaScript-only pages. Details: ' + json.dumps(details, ensure_ascii=False))
@@ -1265,7 +1305,9 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
             'duplicate_titles': sum(1 for count in title_counts.values() if count > 1),
             'duplicate_descriptions': sum(1 for count in description_counts.values() if count > 1),
             'average_seo_score': round(sum(float(item.get('score') or 0) for item in pages) / len(pages), 1) if pages else 0,
-            'google_keyword_suggestions': sum(len((item.get('draft', {}).get('keyword_research') or {}).get('suggestions') or []) for item in pages)
+            'google_keyword_suggestions': sum(len((item.get('draft', {}).get('keyword_research') or {}).get('suggestions') or []) for item in pages),
+            'existing_keyword_count': len(sitewide_keyword_map),
+            'pages_with_existing_keywords': sum(1 for item in pages if item.get('existing_keywords'))
         },
         'crawl': {
             'page_limit': max_pages,
@@ -1281,8 +1323,78 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
             )
         },
         'pages': pages,
+        'existing_keyword_inventory': sitewide_keyword_inventory,
         'failed_pages': failed_pages
     }
+
+
+def _extract_existing_keyword_inventory(title, description, meta_keywords, h1, h2, h3, content):
+    """Extract terms actually present in fetched HTML; this is not search-ranking data."""
+    stopwords = set(_ONPAGE_KEYWORD_STOPWORDS) | {
+        'menu', 'skip', 'navigation', 'search', 'login', 'logout', 'register',
+        'subscribe', 'share', 'cookie', 'cookies', 'privacy', 'terms', 'follow',
+        'facebook', 'instagram', 'twitter', 'youtube'
+    }
+    regions = [
+        ('Title', title or ''),
+        ('Meta description', description or ''),
+        ('Meta keywords tag', meta_keywords or ''),
+        ('H1', ' '.join(h1 or [])),
+        ('H2', ' '.join(h2 or [])),
+        ('H3', ' '.join(h3 or [])),
+        ('Body', content or '')
+    ]
+    stats = {}
+    for placement, value in regions:
+        tokens = re.findall(r'[^\W_]{2,}', str(value).casefold(), flags=re.UNICODE)
+        if not tokens:
+            continue
+
+        def record(term, phrase_type):
+            item = stats.setdefault(term, {
+                'keyword': term,
+                'type': phrase_type,
+                'occurrences': 0,
+                'placements': set()
+            })
+            item['occurrences'] += 1
+            item['placements'].add(placement)
+
+        for token in tokens:
+            if token not in stopwords and not token.isdigit():
+                record(token, 'Single term')
+
+        for size in (2, 3):
+            for index in range(max(0, len(tokens) - size + 1)):
+                phrase_tokens = tokens[index:index + size]
+                if phrase_tokens[0] in stopwords or phrase_tokens[-1] in stopwords:
+                    continue
+                if sum(1 for token in phrase_tokens if token in stopwords) > 1:
+                    continue
+                meaningful = [token for token in phrase_tokens if token not in stopwords and not token.isdigit()]
+                if len(meaningful) < 2:
+                    continue
+                phrase = ' '.join(phrase_tokens)
+                if len(phrase) <= 75:
+                    record(phrase, f'{size}-word phrase')
+
+    rows = []
+    for item in stats.values():
+        placements = sorted(item['placements'], key=lambda value: (
+            ['Title', 'H1', 'Meta description', 'H2', 'H3', 'Body', 'Meta keywords tag'].index(value)
+        ))
+        item['placements'] = placements
+        item['in_title'] = 'Title' in placements
+        item['in_headings'] = any(value in placements for value in ('H1', 'H2', 'H3'))
+        item['body_only'] = 'Body' in placements and not item['in_title'] and not item['in_headings']
+        prominence = (8 if item['in_title'] else 0) + (6 if 'H1' in placements else 0) + (3 if any(x in placements for x in ('H2', 'H3')) else 0)
+        item['_sort'] = (prominence, item['occurrences'], len(item['keyword'].split()) > 1, item['keyword'])
+        rows.append(item)
+    rows.sort(key=lambda item: item['_sort'], reverse=True)
+    for item in rows:
+        item.pop('_sort', None)
+    return rows[:80]
+
 
 def _calculate_audit_score(checks):
     """Normalize earned points over checks that genuinely apply to this page."""
@@ -1511,6 +1623,9 @@ def fetch(url, include_sitewide=True):
         'social_meta': parser.social_meta,
         'h1': h1, 'h2': h2[:50], 'h3': h3[:50],
         'word_count': len(words), 'content_excerpt': visible_text[:2400], 'internal_urls': internal_urls,
+        'existing_keywords': _extract_existing_keyword_inventory(
+            title, desc, parser.meta.get('keywords', ''), h1, h2, h3, visible_text
+        ),
         'images': parser.images, 'image_items': parser.image_items[:100],
         'images_missing_alt': parser.images_missing_alt,
         'images_empty_alt': parser.images_empty_alt,
