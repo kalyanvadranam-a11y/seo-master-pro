@@ -4547,7 +4547,7 @@ _FREE_BACKLINK_SITES = [
         "category": "article",
         "access": "No submission fee shown; free registration, manual review",
         "best_for": "Companies, agencies, local services, products and useful business articles",
-        "how_to": "Register, choose Submit Article, select a relevant category, and submit an original English article with your genuine website URL. Its rules specify a 30–100 character title and a 250–2,000 character description; review may take 1–2 days.",
+        "how_to": "Register, choose Submit Article, select a relevant category, and submit one original English article with your genuine website URL. Its rules require a 30–100 character title and a 250–2,000 character description; duplicate URLs or content are prohibited, and review may take 1–2 days.",
         "link_note": "A website URL is displayed on published entries; rel/follow status is not verified.",
         "tags": ["business", "company", "agency", "service", "local", "product", "employment", "jobs", "education", "technology", "finance"],
         "region": "Global; country categories include India"
