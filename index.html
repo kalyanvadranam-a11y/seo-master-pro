@@ -818,7 +818,7 @@ function renderFreeBacklinkResults(data,append=false){
    '<td><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Visit ↗</a><div style="margin-top:7px"><button class="btn secondary small" data-save-index="'+index+'" onclick="saveDirectProspect('+index+')" '+(saved?'disabled':'')+'>'+(saved?'Saved':'Save')+'</button></div><div class="backlink-meta">'+esc(source)+'</div></td></tr>';
  }).join('');
  const table=directBacklinkResults.length?
-  '<div class="tablewrap"><table style="min-width:1050px"><thead><tr><th>#</th><th>Submission platform</th><th>Type / fit</th><th>Access</th><th>How to submit / link note</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
+  '<div class="tablewrap"><table style="min-width:1050px"><thead><tr><th>#</th><th>Submission platform</th><th>Backlink type / relevance</th><th>Access</th><th>How to submit / link note</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
   '<div class="empty">No curated or searchable platforms matched this batch. Try another category or click Generate more.</div>';
  const metrics='<div class="backlink-meta">Niche-matched curated platforms: '+Number(data.curated_count||0)+
   ' · Topic-matched live search candidates in this batch: '+Number(data.search_count||0)+
