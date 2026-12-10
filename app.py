@@ -5174,7 +5174,78 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
         item["niche_match"] = bool(tag_hits or is_broad_article)
         curated.append(item)
 
-    variants = _FREE_BACKLINK_SEARCH_VARIANTS.get(category, _FREE_BACKLINK_SEARCH_VARIANTS["all"])
+    niche_search_variants = {
+        "jobs_careers": [
+            '"job board directory" submit job portal listing',
+            '"submit your job portal" free directory India',
+            '"career website directory" list recruitment website',
+            '"job board listing" add website recruitment portal',
+            '"fresher jobs" "write for us" OR "submit article"',
+            '"career advice" "contribute an article" OR "guest post"',
+            '"employment news" "submit a story" OR "submit article"',
+            '"internship portal" website directory submit listing',
+            '"recruitment blog" contributor guidelines careers',
+            '"job search resources" suggest a website or portal'
+        ],
+        "education": [
+            '"education website directory" submit education site',
+            '"education blog" write for us contributor guidelines',
+            '"student resources" suggest a resource education website',
+            '"online course directory" submit course website',
+            '"scholarship website" submit education resource'
+        ],
+        "technology": [
+            '"technology blog" write for us submit article',
+            '"software directory" submit website free listing',
+            '"developer community" publish tutorial contributor guidelines',
+            '"SaaS directory" submit product website free',
+            '"programming resource page" suggest a resource'
+        ],
+        "business_services": [
+            '"business blog" write for us contribute article',
+            '"business website directory" submit company website',
+            '"marketing resource page" suggest a resource',
+            '"startup directory" submit company profile free'
+        ],
+        "design_creative": [
+            '"design portfolio directory" submit portfolio',
+            '"design blog" write for us submit article',
+            '"creative portfolio" add profile website link',
+            '"infographic submission" free design platform'
+        ],
+        "ecommerce_products": [
+            '"product directory" submit product website',
+            '"ecommerce blog" write for us submit article',
+            '"shopping resource page" suggest product website',
+            '"product review contributor" submit article'
+        ],
+        "health": [
+            '"health blog" write for us contributor guidelines',
+            '"medical resource directory" submit website',
+            '"wellness article" submit story contributor'
+        ],
+        "travel": [
+            '"travel blog" write for us submit article',
+            '"tourism directory" submit website listing',
+            '"travel resource page" suggest a resource'
+        ],
+        "real_estate": [
+            '"real estate blog" write for us submit article',
+            '"property directory" submit website listing',
+            '"architecture design blog" contributor guidelines'
+        ],
+        "news_media": [
+            '"news website" submit article contributor guidelines',
+            '"journalism guest article" submit story',
+            '"media directory" submit publication website'
+        ]
+    }
+    niche_variants = []
+    for niche in profile["niches"]:
+        niche_variants.extend(niche_search_variants.get(niche, []))
+    variants = niche_variants + _FREE_BACKLINK_SEARCH_VARIANTS.get(
+        category, _FREE_BACKLINK_SEARCH_VARIANTS["all"]
+    )
     # Search up to three distinct Google/public-web queries per batch. This is
     # what makes Generate More discover a larger, new set instead of cycling
     # one broad phrase and returning the same curated shortlist.
