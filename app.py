@@ -4841,13 +4841,29 @@ _FREE_BACKLINK_SEARCH_VARIANTS = {
         '"free PDF sharing" OR "publish presentation" platform',
         '"free image submission" OR "infographic submission" sites',
         '"free social bookmarking" OR "submit bookmark" websites',
-        '"free business directory" OR "add company listing" submit'
+        '"free business directory" OR "add company listing" submit',
+        '"write for us" OR "contribute an article" website',
+        '"guest post guidelines" OR "submit guest article" free',
+        '"submit your website" "free listing" directory',
+        '"add your site" OR "suggest a website" web directory',
+        '"create profile" "website field" free community',
+        '"professional profile" OR "member directory" "add website"',
+        '"resource page" "suggest a resource" OR "submit a resource"',
+        '"publish a presentation" OR "share a document" free platform',
+        '"upload infographic" OR "share an image" website profile',
+        '"curate articles" OR "save and share links" public platform',
+        '"submit a company profile" OR "submit a website listing"',
+        '"industry blog" "contributor guidelines" OR "submit story"'
     ],
     "article": [
         '"free article submission sites" submit article website link',
         '"publish an article" free platform external website link',
         '"article directory" "submit article" register free',
-        '"write for us" free guest contribution guidelines'
+        '"write for us" free guest contribution guidelines',
+        '"contribute an article" editorial submission requirements',
+        '"submit a story" blog publication contributor guidelines',
+        '"publish a guest article" free contributor platform',
+        '"article publishing platform" author website link'
     ],
     "pdf": [
         '"free PDF publishing" upload document public platform',
@@ -4867,7 +4883,12 @@ _FREE_BACKLINK_SEARCH_VARIANTS = {
     "directory": [
         '"free website directory" submit website listing',
         '"free business directory" add business website listing',
-        '"company profile directory" free submit business website'
+        '"company profile directory" free submit business website',
+        '"submit website to niche directory" free listing',
+        '"submit job board" OR "job portal directory" listing',
+        '"list your job board" career portal directory submission',
+        '"recruitment website directory" submit job site',
+        '"career website directory" add job portal'
     ],
     "profile": [
         '"free profile creation sites" add website URL profile',
@@ -4990,6 +5011,7 @@ def _backlink_niche_profile(topic: str):
 def _backlink_result_type(title: str, url: str, description: str, requested_category: str):
     content = " ".join([str(title or ""), str(url or ""), str(description or "")]).lower()
     patterns = [
+        ("directory", r"\b(job board directory|job portal directory|recruitment website directory|career website directory|list your job board|submit job board)\b"),
         ("pdf", r"\b(pdf|document sharing|document upload|slideshare|presentation sharing|digital magazine|brochure upload|document publishing)\b"),
         ("image", r"\b(image submission|photo sharing|photography|infographic|visual portfolio|design portfolio|image hosting)\b"),
         ("bookmark", r"\b(bookmark|social bookmarking|content curation|save and share links)\b"),
@@ -5221,6 +5243,11 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
                 "partner": "Partner / supplier directory",
                 "roundup": "Expert roundup"
             }.get(detected_type, "Other opportunity")
+            if detected_type == "directory" and re.search(
+                r"\b(job board directory|job portal directory|recruitment website directory|career website directory|list your job board|submit job board)\b",
+                " ".join([result_title, candidate, result_description]).lower()
+            ):
+                display_type = "Job board directory / listing"
             search_candidates.append({
                 "name": result_title,
                 "title": result_title,
