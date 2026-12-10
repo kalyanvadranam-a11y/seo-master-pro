@@ -5836,6 +5836,53 @@ def _social_media_ip(request):
     return value or 'unknown'
 
 
+def _social_available_generate_models(api_key):
+    """Return Gemini models visible to this API key that expose generateContent."""
+    url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000'
+    req = Request(url, headers={
+        'x-goog-api-key': api_key,
+        'User-Agent': 'SEOMasterPro/1.0'
+    }, method='GET')
+    try:
+        with urlopen(req, timeout=18) as response:
+            data = json.loads(response.read(1_500_000).decode('utf-8', 'replace'))
+        models = []
+        for item in data.get('models') or []:
+            if not isinstance(item, dict):
+                continue
+            methods = item.get('supportedGenerationMethods') or []
+            raw_name = str(item.get('name') or '').strip()
+            name = raw_name.removeprefix('models/')
+            if name and 'generateContent' in methods and re.fullmatch(r'[A-Za-z0-9._-]+', name):
+                models.append(name)
+        return sorted(set(models))
+    except Exception:
+        return []
+
+
+@app.get('/api/social-content-model-status')
+def social_content_model_status():
+    """Safe diagnostic: returns model IDs, never API credentials."""
+    api_key = (os.environ.get('GEMINI_API_KEY') or '').strip()
+    configured = re.sub(r'[^a-zA-Z0-9._-]', '', (os.environ.get('GEMINI_MODEL') or 'gemini-3.8-flash').strip())
+    if not api_key:
+        return {'ok': False, 'api_key_configured': False, 'configured_model': configured, 'available_models': []}
+    available = _social_available_generate_models(api_key)
+    preferred = [configured, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
+    candidates = []
+    for name in preferred:
+        if name and (not available or name in available) and name not in candidates:
+            candidates.append(name)
+    return {
+        'ok': True,
+        'api_key_configured': True,
+        'configured_model': configured,
+        'available_models': available,
+        'fallback_candidates': candidates,
+        'model_list_verified': bool(available)
+    }
+
+
 def _social_parse_model_json(raw_text):
     value = str(raw_text or '').strip()
     fence = chr(96) * 3
@@ -5974,33 +6021,96 @@ async def social_content_generator(
             'maxOutputTokens': 5000
         }
     }
-    endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent'
-    req = Request(
-        endpoint,
-        data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-        headers={'Content-Type': 'application/json', 'x-goog-api-key': api_key, 'User-Agent': 'SEOMasterPro/1.0'},
-        method='POST'
-    )
-    try:
-        with urlopen(req, timeout=120) as response:
-            response_body = response.read(2_000_000).decode('utf-8', 'replace')
-        model_response = json.loads(response_body)
-    except HTTPError as exc:
-        detail = ''
-        try:
-            error_data = json.loads(exc.read(12000).decode('utf-8', 'replace'))
-            detail = str((error_data.get('error') or {}).get('message') or '')
-        except Exception:
-            detail = ''
-        if exc.code in (401, 403):
-            raise HTTPException(503, 'Gemini rejected the configured API key or its permissions. Check GEMINI_API_KEY in Render Environment.')
-        if exc.code == 429:
-            raise HTTPException(429, 'Gemini API quota or rate limit reached. Check the Google AI Studio project quota and try again.')
-        raise HTTPException(502, 'Gemini media analysis failed (HTTP ' + str(exc.code) + '). ' + (detail[:350] if detail else 'Please retry with a smaller file.'))
-    except (URLError, TimeoutError, socket.timeout):
-        raise HTTPException(504, 'Gemini did not respond before the timeout. Try a smaller or shorter media file.')
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(502, 'Gemini returned an unreadable response. Please generate again.')
+
+    # Discover models enabled for this key. Prefer the configured model, then
+    # multimodal fallbacks; if model discovery is temporarily unavailable, try
+    # the known fallback IDs and let the API validate access.
+    available_models = _social_available_generate_models(api_key)
+    fallback_order = [model, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
+    model_candidates = []
+    for candidate_model in fallback_order:
+        if candidate_model not in model_candidates and (
+            not available_models or candidate_model in available_models
+        ):
+            model_candidates.append(candidate_model)
+    if not model_candidates:
+        model_candidates = [model]
+
+    model_response = None
+    model_used = None
+    attempts_log = []
+    last_http_code = None
+    last_detail = ''
+    for model_index, candidate_model in enumerate(model_candidates):
+        # Retry the primary model once after a brief pause, then switch models.
+        attempts_for_model = 2 if model_index == 0 else 1
+        model_succeeded = False
+        for attempt_index in range(attempts_for_model):
+            endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + candidate_model + ':generateContent'
+            req = Request(
+                endpoint,
+                data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                headers={
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': api_key,
+                    'User-Agent': 'SEOMasterPro/1.0'
+                },
+                method='POST'
+            )
+            try:
+                with urlopen(req, timeout=120) as response:
+                    response_body = response.read(2_000_000).decode('utf-8', 'replace')
+                model_response = json.loads(response_body)
+                model_used = candidate_model
+                model_succeeded = True
+                break
+            except HTTPError as exc:
+                last_http_code = exc.code
+                try:
+                    error_data = json.loads(exc.read(12000).decode('utf-8', 'replace'))
+                    last_detail = str((error_data.get('error') or {}).get('message') or '')
+                except Exception:
+                    last_detail = ''
+                if exc.code in (401, 403):
+                    raise HTTPException(503, 'Gemini rejected the configured API key or its permissions. Check GEMINI_API_KEY in Render Environment.')
+                if exc.code == 429:
+                    raise HTTPException(429, 'Gemini API quota or rate limit reached. Switching models may not solve a project-level quota limit. Check Google AI Studio usage and limits.')
+                attempts_log.append(candidate_model + ' (HTTP ' + str(exc.code) + ')')
+                # 503 means capacity is temporarily exhausted; 404 means this
+                # model ID is not served on this endpoint. Try the next model.
+                if exc.code == 503 and attempt_index + 1 < attempts_for_model:
+                    __import__('time').sleep(1.5)
+                    continue
+                if exc.code not in (404, 500, 502, 503, 504):
+                    raise HTTPException(
+                        502,
+                        'Gemini rejected the media request (HTTP ' + str(exc.code) + '). ' +
+                        (last_detail[:350] if last_detail else 'Check the selected media type and try again.')
+                    )
+                break
+            except (URLError, TimeoutError, socket.timeout):
+                last_http_code = 504
+                last_detail = 'The model request timed out or the connection was interrupted.'
+                attempts_log.append(candidate_model + ' (connection timeout)')
+                break
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                last_http_code = 502
+                last_detail = 'Gemini returned an unreadable response.'
+                attempts_log.append(candidate_model + ' (invalid response)')
+                break
+        if model_succeeded:
+            break
+
+    if model_response is None:
+        tried = ', '.join(attempts_log[:6]) or ', '.join(model_candidates)
+        if last_http_code in (503, 500, 502, 504, 404):
+            raise HTTPException(
+                503,
+                'Gemini could not serve this upload on the available models right now. Tried: ' +
+                tried + '. Please retry after a short pause. ' +
+                (last_detail[:250] if last_detail else '')
+            )
+        raise HTTPException(502, 'Gemini media analysis failed. Tried: ' + tried)
 
     candidates = model_response.get('candidates') or []
     parts = ((candidates[0].get('content') or {}).get('parts') or []) if candidates else []
@@ -6041,6 +6151,8 @@ async def social_content_generator(
         'These are AI-generated, topic-matched suggestions. They are not a verified live ranking or live trend count '
         'from Instagram, Facebook, YouTube, LinkedIn, X or Pinterest.'
     )
+    result['model_used'] = model_used or model
+    result['models_tried'] = attempts_log
     result['variation'] = variation
     result['media'] = {'filename': Path(filename).name[:160], 'mime_type': expected_mime, 'size_bytes': len(raw)}
     result['generated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
