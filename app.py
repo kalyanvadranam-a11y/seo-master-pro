@@ -4903,11 +4903,154 @@ _FREE_BACKLINK_SEARCH_VARIANTS = {
 }
 
 
+
+_BACKLINK_NICHE_ALIASES = {
+    "jobs_careers": {
+        "job", "jobs", "jobboard", "jobboards", "employment", "employments",
+        "career", "careers", "recruit", "recruitment", "recruiter", "recruiters",
+        "hiring", "vacancy", "vacancies", "fresher", "freshers", "internship",
+        "internships", "placement", "placements", "resume", "resumes", "cv",
+        "interview", "interviews", "apprenticeship", "apprenticeships",
+        "workforce", "work", "salary", "salaries", "governmentjobs",
+        "offcampus", "campus", "walkin", "walkins"
+    },
+    "education": {
+        "education", "educational", "school", "schools", "college", "colleges",
+        "university", "universities", "student", "students", "course", "courses",
+        "training", "learning", "scholarship", "scholarships", "exam", "exams",
+        "certification", "certifications", "tutorial", "tutorials"
+    },
+    "technology": {
+        "technology", "tech", "software", "developer", "developers", "programming",
+        "coding", "computer", "computers", "cybersecurity", "security", "cloud",
+        "saas", "artificialintelligence", "machinelearning", "data", "analytics",
+        "app", "apps", "engineering", "engineer", "engineers", "it"
+    },
+    "business_services": {
+        "business", "company", "companies", "startup", "startups", "agency",
+        "agencies", "consulting", "consultant", "consultants", "marketing",
+        "digitalmarketing", "seo", "accounting", "finance", "professionalservices"
+    },
+    "design_creative": {
+        "design", "designer", "designers", "creative", "creatives", "portfolio",
+        "graphic", "graphics", "illustration", "illustrations", "photography",
+        "photographer", "photographers", "ui", "ux", "interiordesign"
+    },
+    "ecommerce_products": {
+        "ecommerce", "e-commerce", "shop", "shopping", "store", "product",
+        "products", "retail", "fashion", "beauty", "electronics", "affiliate",
+        "affiliates", "review", "reviews"
+    },
+    "health": {
+        "health", "medical", "medicine", "doctor", "doctors", "clinic", "clinics",
+        "hospital", "hospitals", "wellness", "fitness", "nutrition", "dental"
+    },
+    "travel": {
+        "travel", "tourism", "tour", "tours", "hotel", "hotels", "restaurant",
+        "restaurants", "food", "hospitality", "destination", "destinations"
+    },
+    "real_estate": {
+        "realestate", "property", "properties", "housing", "construction",
+        "interior", "interiors", "architecture", "architect", "architects"
+    },
+    "news_media": {
+        "news", "media", "newspaper", "newspapers", "journalism", "magazine",
+        "magazines", "publisher", "publishing", "currentaffairs", "politics"
+    }
+}
+
+
+def _backlink_niche_profile(topic: str):
+    raw = str(topic or "").lower()
+    compact = re.sub(r"[^a-z0-9]+", "", raw)
+    words = set(re.findall(r"[a-z0-9]+", raw))
+    detected = []
+    for niche, aliases in _BACKLINK_NICHE_ALIASES.items():
+        hit = False
+        for alias in aliases:
+            if " " in alias:
+                if alias in raw:
+                    hit = True
+                    break
+            elif alias in words or (len(alias) >= 8 and alias in compact):
+                hit = True
+                break
+        if hit:
+            detected.append(niche)
+    # Keep a small set of searchable topic words, not stop words from title text.
+    ignored = {
+        "with", "from", "this", "that", "your", "best", "home", "page", "online",
+        "website", "official", "the", "and", "for", "latest", "new", "news",
+        "india", "indian", "global", "official", "portal"
+    }
+    topic_words = {word for word in words if len(word) >= 3 and word not in ignored}
+    return {"niches": detected, "topic_words": topic_words}
+
+
+def _backlink_result_type(title: str, url: str, description: str, requested_category: str):
+    content = " ".join([str(title or ""), str(url or ""), str(description or "")]).lower()
+    patterns = [
+        ("pdf", r"\b(pdf|document sharing|document upload|slideshare|presentation sharing|digital magazine|brochure upload|document publishing)\b"),
+        ("image", r"\b(image submission|photo sharing|photography|infographic|visual portfolio|design portfolio|image hosting)\b"),
+        ("bookmark", r"\b(bookmark|social bookmarking|content curation|save and share links)\b"),
+        ("guest", r"\b(write for us|guest post|guest article|contributor guidelines|become a contributor)\b"),
+        ("article", r"\b(article submission|submit an article|publish an article|article directory|submit story|blog publishing|publish a story)\b"),
+        ("directory", r"\b(website directory|business directory|company directory|submit a listing|add a listing|directory submission)\b"),
+        ("profile", r"\b(profile creation|create a profile|member profile|professional profile|author profile|company profile)\b"),
+        ("community", r"\b(community|forum|discussion board|question and answer|q&a site)\b"),
+        ("resource", r"\b(resource page|submit a resource|suggest a resource|useful links)\b"),
+        ("association", r"\b(professional association|industry association|member association)\b"),
+        ("partner", r"\b(partner directory|supplier directory|vendor directory|become a partner)\b"),
+        ("roundup", r"\b(expert roundup|expert contributor|expert quote|contributor page)\b")
+    ]
+    detected = None
+    for kind, pattern in patterns:
+        if re.search(pattern, content):
+            detected = kind
+            break
+    if requested_category != "all":
+        if requested_category == "guest" and detected in {"guest", "article"}:
+            return detected
+        if detected == requested_category:
+            return detected
+        # For a narrowly selected category, an item must signal that same format.
+        return None
+    return detected
+
+
+def _backlink_candidate_relevance(title: str, url: str, description: str,
+                                  profile: dict, category: str, detected_type: str):
+    content = " ".join([str(title or ""), str(url or ""), str(description or "")]).lower()
+    words = set(re.findall(r"[a-z0-9]+", content))
+    # Match niche aliases as full tokens; this avoids accepting a random domain
+    # merely because a short token occurs inside an unrelated word.
+    niche_hits = []
+    for niche in profile.get("niches", []):
+        aliases = _BACKLINK_NICHE_ALIASES.get(niche, set())
+        if any(alias in words or (" " in alias and alias in content) for alias in aliases):
+            niche_hits.append(niche)
+    topic_hits = sorted(profile.get("topic_words", set()).intersection(words))
+    if niche_hits:
+        return True, "Topic matched: " + ", ".join(niche_hits)
+    if topic_hits:
+        return True, "Topic words matched: " + ", ".join(topic_hits[:4])
+    # A clearly identified broad article publisher can host a useful, original
+    # article in many niches; do not extend this exception to directories,
+    # generic profiles, bookmarking or design/community sites.
+    if detected_type in {"article", "guest"} and re.search(
+        r"\b(write for us|guest post|submit an article|article submission|contributor guidelines|publish an article)\b",
+        content
+    ):
+        return True, "Article/contributor route found; confirm it accepts this niche"
+    # Explicitly selected formats are not automatically a niche match.
+    return False, "No visible topic match"
+
+
 @app.get('/api/backlink-sites')
 def free_backlink_site_directory(url: str, request: FastAPIRequest,
                                  category: str = "all", country: str = "India",
                                  topic: str = "", batch: int = 0):
-    """Return curated free-first submission platforms plus fresh public-search candidates."""
+    """Find topic-matched backlink submission platforms and fresh search candidates."""
     if category not in _DIRECT_BACKLINK_CATEGORIES:
         raise HTTPException(400, "Choose a valid backlink type.")
     allowed_countries = {
@@ -4926,80 +5069,186 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
     detected_topic = str(topic or "").strip()[:180]
     if not detected_topic:
         detected_topic = _backlink_topic_from_url(website_url, target_domain)
-    topic_words = set(re.findall(r"[a-z0-9]{3,}", detected_topic.lower()))
-    ignore_words = {"with", "from", "this", "that", "your", "best", "home", "page", "online", "website", "official", "the"}
-    topic_words -= ignore_words
+    profile = _backlink_niche_profile(detected_topic)
+    topic_query = " ".join(re.findall(r"[A-Za-z0-9][A-Za-z0-9+.#-]*", detected_topic)[:7])
+    if not topic_query:
+        topic_query = target_domain.replace(".", " ")
+    market = "" if country == "Any" else country
 
     curated = []
     for source in _FREE_BACKLINK_SITES:
-        if category != "all" and source["category"] != category:
-            continue
+        source_category = str(source.get("category") or "")
+        if category != "all":
+            if category == "guest":
+                if source_category != "article":
+                    continue
+            elif source_category != category:
+                continue
         source_domain = (urlparse(source["url"]).hostname or "").lower()
         if source_domain == target_domain or source_domain.endswith("." + target_domain):
             continue
         tags = set(source.get("tags") or [])
-        matched = topic_words.intersection(tags)
+        # Only show platforms with an explicit niche tag. General article
+        # platforms are included as a format-level opportunity, not as a
+        # claim that they specifically target the detected niche.
+        tag_hits = tags.intersection(profile["topic_words"])
+        for niche in profile["niches"]:
+            if niche == "jobs_careers":
+                tag_hits.update(tags.intersection({
+                    "jobs", "job", "career", "employment", "hiring", "recruitment",
+                    "internship", "education", "news"
+                }))
+            elif niche == "technology":
+                tag_hits.update(tags.intersection({
+                    "technology", "tech", "software", "programming", "developer",
+                    "engineering", "it", "computer"
+                }))
+            elif niche == "education":
+                tag_hits.update(tags.intersection({
+                    "education", "student", "course", "training", "learning"
+                }))
+            elif niche == "business_services":
+                tag_hits.update(tags.intersection({
+                    "business", "company", "agency", "service", "marketing", "professional"
+                }))
+            elif niche == "design_creative":
+                tag_hits.update(tags.intersection({
+                    "design", "creative", "portfolio", "image", "infographic", "visual", "photo"
+                }))
+            elif niche == "ecommerce_products":
+                tag_hits.update(tags.intersection({
+                    "product", "shopping", "retail", "fashion", "beauty", "affiliate", "visual"
+                }))
+            elif niche == "health":
+                tag_hits.update(tags.intersection({"health", "medical", "fitness", "wellness"}))
+            elif niche == "travel":
+                tag_hits.update(tags.intersection({"travel", "tourism", "hotel", "food", "hospitality"}))
+            elif niche == "real_estate":
+                tag_hits.update(tags.intersection({"property", "construction", "interior", "architecture"}))
+            elif niche == "news_media":
+                tag_hits.update(tags.intersection({"news", "media", "article", "publishing", "magazine"}))
+
+        is_broad_article = source_category == "article" and "broad" in tags
+        if category == "all":
+            if not tag_hits and not is_broad_article:
+                continue
+        elif not tag_hits and not is_broad_article:
+            # An explicitly chosen format can still be appropriate, but
+            # narrow topic-agnostic categories such as image or PDF are kept
+            # out of "all" results unless a niche tag matches above.
+            if source_category not in {"article"}:
+                continue
+
         item = dict(source)
         item["domain"] = source_domain
-        item["backlink_type"] = source["category"].replace("_", " ").title()
-        item["source"] = "Curated free-first platform list"
+        item["backlink_type"] = source_category.replace("_", " ").title()
+        item["source"] = "Curated platform list"
         item["placement_verified"] = False
-        item["relevance"] = "Potential niche fit" if matched else "General platform"
+        item["relevance"] = (
+            "Niche match: " + ", ".join(profile["niches"])
+            if tag_hits and profile["niches"]
+            else "Article publishing platform — write a niche-relevant original article"
+        )
+        item["niche_match"] = bool(tag_hits or is_broad_article)
         curated.append(item)
 
-    # When a user asks for more, move through distinct search intents so the
-    # tool discovers new candidate platforms rather than repeating one query.
     variants = _FREE_BACKLINK_SEARCH_VARIANTS.get(category, _FREE_BACKLINK_SEARCH_VARIANTS["all"])
-    variant = variants[batch % len(variants)]
-    topic_tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9+.#-]*", detected_topic)
-    topic_query = " ".join(topic_tokens[:4])
-    market = "" if country == "Any" else country
-    search_query = " ".join(part for part in [variant, topic_query, market, "-site:" + target_domain] if part).strip()[:700]
-    try:
-        organic_items, provider, provider_note = _search_organic_web(search_query, country, 10)
-    except HTTPException as exc:
-        # Keep the useful curated directory available even if a public search
-        # provider is temporarily blocked, rate-limited or unavailable.
-        organic_items = []
-        provider = "Curated platform list (live search unavailable)"
-        provider_note = str(exc.detail or "Public search is temporarily unavailable.")
+    # Search up to three distinct Google/public-web queries per batch. This is
+    # what makes Generate More discover a larger, new set instead of cycling
+    # one broad phrase and returning the same curated shortlist.
+    query_count = min(3, len(variants))
+    queries = []
+    for offset in range(query_count):
+        variant = variants[(batch * query_count + offset) % len(variants)]
+        search_query = " ".join(
+            part for part in [topic_query, variant, market, "-site:" + target_domain]
+            if part
+        ).strip()[:700]
+        if search_query not in queries:
+            queries.append(search_query)
 
     curated_domains = {item["domain"] for item in curated}
-    search_candidates, seen_domains = [], set(curated_domains)
-    for result in organic_items:
-        candidate = str(result.get("url") or "").strip() if isinstance(result, dict) else ""
-        parsed = urlparse(candidate)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            continue
-        domain = parsed.hostname.lower().rstrip(".")
-        if domain == target_domain or domain.endswith("." + target_domain) or domain in seen_domains:
-            continue
-        seen_domains.add(domain)
-        search_candidates.append({
-            "name": str(result.get("title") or domain)[:300],
-            "title": str(result.get("title") or domain)[:300],
-            "url": parsed._replace(fragment="").geturl(),
-            "domain": domain,
-            "category": category,
-            "backlink_type": "Search candidate — review manually",
-            "access": "Not verified — check the site's current terms",
-            "best_for": str(result.get("description") or "Public search result; inspect the page before submitting.")[:500],
-            "how_to": "Open the official result, find its submission or contributor rules, and confirm that your website/topic is eligible before creating an account.",
-            "link_note": "Submission acceptance and link attributes have not been verified.",
-            "region": country,
-            "source": provider,
-            "placement_verified": False,
-            "relevance": "Search result — manual review required"
+    search_candidates = []
+    seen_domains = set(curated_domains)
+    providers, provider_notes = [], []
+    google_search_urls = []
+    for search_query in queries:
+        google_search_urls.append({
+            "query": search_query,
+            "url": "https://www.google.com/search?q=" + quote(search_query, safe="")
         })
-        if len(search_candidates) >= 10:
+        try:
+            organic_items, provider, provider_note = _search_organic_web(search_query, country, 10)
+            providers.append(provider)
+            provider_notes.append(provider_note)
+        except HTTPException as exc:
+            providers.append("Public search unavailable")
+            provider_notes.append(str(exc.detail or "Public search is temporarily unavailable."))
+            organic_items = []
+
+        for result in organic_items:
+            candidate = str(result.get("url") or "").strip() if isinstance(result, dict) else ""
+            parsed = urlparse(candidate)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                continue
+            domain = parsed.hostname.lower().rstrip(".")
+            if domain == target_domain or domain.endswith("." + target_domain) or domain in seen_domains:
+                continue
+            result_title = str(result.get("title") or domain)[:300]
+            result_description = str(result.get("description") or "")[:1200]
+            detected_type = _backlink_result_type(
+                result_title, candidate, result_description, category
+            )
+            if not detected_type:
+                continue
+            relevant, relevance_note = _backlink_candidate_relevance(
+                result_title, candidate, result_description, profile, category, detected_type
+            )
+            if not relevant:
+                continue
+            seen_domains.add(domain)
+            display_type = {
+                "pdf": "PDF / document sharing",
+                "image": "Image / infographic submission",
+                "bookmark": "Social bookmarking",
+                "guest": "Guest post / contributor",
+                "article": "Article publishing / submission",
+                "directory": "Website / business directory",
+                "profile": "Profile creation",
+                "community": "Community / forum",
+                "resource": "Resource page",
+                "association": "Industry association",
+                "partner": "Partner / supplier directory",
+                "roundup": "Expert roundup"
+            }.get(detected_type, "Other opportunity")
+            search_candidates.append({
+                "name": result_title,
+                "title": result_title,
+                "url": parsed._replace(fragment="").geturl(),
+                "domain": domain,
+                "category": detected_type,
+                "backlink_type": display_type,
+                "access": "Not verified — check current free-plan terms",
+                "best_for": result_description or "Public search result; inspect the page before submitting.",
+                "how_to": "Open the exact result, locate its official submit/contributor instructions, and confirm it accepts your niche and website URL.",
+                "link_note": "Submission acceptance, price and rel/follow attributes are not verified.",
+                "region": country,
+                "source": providers[-1] if providers else "Public web search",
+                "placement_verified": False,
+                "relevance": relevance_note,
+                "niche_match": True
+            })
+            if len(search_candidates) >= 30:
+                break
+        if len(search_candidates) >= 30:
             break
 
-    google_url = "https://www.google.com/search?q=" + quote(search_query, safe="")
     return {
         "ok": True,
         "target_website": website_url,
         "target_domain": target_domain,
         "topic_detected": detected_topic,
+        "topic_niches": profile["niches"],
         "category": category,
         "country": country,
         "batch": batch,
@@ -5007,12 +5256,13 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
         "search_count": len(search_candidates),
         "results_count": len(curated) + len(search_candidates),
         "results": curated + search_candidates,
-        "query": search_query,
-        "google_search_url": google_url,
-        "provider": provider,
-        "provider_note": provider_note,
+        "queries": queries,
+        "google_search_urls": google_search_urls,
+        "google_search_url": google_search_urls[0]["url"] if google_search_urls else None,
+        "provider": ", ".join(dict.fromkeys(providers)) if providers else "Curated platform list only",
+        "provider_note": " ".join(dict.fromkeys(provider_notes))[:1200],
         "has_more": True,
-        "notice": "The curated rows are free-first publishing, profile, sharing or business-listing platforms; free features and eligibility can change. Search candidates are unverified public-web results. These are submission opportunities, not backlinks already created. Open each site and submit original, relevant material yourself. No DA/DR or dofollow claims are made."
+        "notice": "Curated platforms are shown only when their listed use or niche tags match the selected category/site topic; broad article publishers are separately labelled. Search candidates are included only when the result title/snippet shows a matching submission format and topic signal. Google results are retrieved inside the app only when the optional SerpApi Google key is configured; otherwise the app uses free public search and supplies direct Google query links. No submission, dofollow link, price or placement is guaranteed."
     }
 
 
