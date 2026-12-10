@@ -794,13 +794,14 @@ function renderFreeBacklinkResults(data,append=false){
  document.getElementById('direct-backlink-caption').textContent=
   'Target: '+data.target_domain+' · Topic detected: '+(data.topic_detected||'not available')+
   ' · '+directBacklinkResults.length.toLocaleString()+' opportunities loaded';
- const googleSearchUrl=data.google_search_url||('https://www.google.com/search?q='+encodeURIComponent(data.query||''));
+ const googleSearches=Array.isArray(data.google_search_urls)?data.google_search_urls:[{query:data.query||'',url:data.google_search_url||('https://www.google.com/search?q='+encodeURIComponent(data.query||''))}];
  const category=document.getElementById('direct-backlink-type').value;
  const googleActions='<div class="formrow" style="margin:10px 0;gap:8px;flex-wrap:wrap">'+
-  '<a class="btn secondary small" href="'+esc(googleSearchUrl)+'" target="_blank" rel="noopener noreferrer">Open this submission search in Google ↗</a>'+
+  googleSearches.map((item,index)=>'<a class="btn secondary small" href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Google search '+(index+1)+' ↗</a>').join('')+
   '</div><div class="backlink-help">Detected topic: '+esc(data.topic_detected||'not available')+
-  ' · Category: '+esc(category)+' · Search provider used inside the app: '+esc(data.provider||'public web search')+
-  '. The Google button opens the same query directly in Google.</div>';
+  ' · Detected niche: '+esc((data.topic_niches||[]).join(', ')||'general / not classified')+
+  ' · Selected type: '+esc(category)+' · In-app result source: '+esc(data.provider||'public web search')+
+  '. Each Google button opens one of the actual search queries used for this batch. '+esc(data.provider_note||'')+'</div>';
  const savedUrls=new Set();
  try{JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]').forEach(x=>savedUrls.add(x.url+'|'+directBacklinkTarget));}catch(_){}
  const rows=directBacklinkResults.map((item,index)=>{
@@ -819,9 +820,10 @@ function renderFreeBacklinkResults(data,append=false){
  const table=directBacklinkResults.length?
   '<div class="tablewrap"><table style="min-width:1050px"><thead><tr><th>#</th><th>Submission platform</th><th>Type / fit</th><th>Access</th><th>How to submit / link note</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
   '<div class="empty">No curated or searchable platforms matched this batch. Try another category or click Generate more.</div>';
- const metrics='<div class="backlink-meta">Curated platforms: '+Number(data.curated_count||0)+
-  ' · New public-search candidates in this batch: '+Number(data.search_count||0)+
-  (append?' · New rows added: '+added:'')+'</div>';
+ const metrics='<div class="backlink-meta">Niche-matched curated platforms: '+Number(data.curated_count||0)+
+  ' · Topic-matched live search candidates in this batch: '+Number(data.search_count||0)+
+  ' · Google/public queries searched: '+googleSearches.length+
+  (append?' · New unique rows added: '+added:'')+'</div>';
  const warning='<div class="backlink-help">'+esc(data.notice||'Review every site before submitting.')+'</div>';
  document.getElementById('direct-backlink-results').innerHTML=googleActions+metrics+table+warning;
  directBacklinkFreeLoaded=true;
