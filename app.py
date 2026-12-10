@@ -3739,6 +3739,8 @@ def scan_backlinks_with_bing(request: BingBacklinkScanRequest):
             'target_pages_scanned_for_details': len(selected_targets),
             'detail_pages_read': detail_page_count,
             'details_complete': details_complete,
+            'rows_returned': min(len(rows), 1000),
+            'rows': [{'source_url': row[1], 'target_url': row[2], 'source_domain': row[3], 'anchor_text': row[4]} for row in rows[:1000]],
             'message': ('Baseline saved from Bing Webmaster Tools. Run another scan later to compare changes.' if is_baseline else (f'Scan complete: Bing reports {total_backlinks:,} inbound links; {new_count:,} newly observed and {lost_count:,} no longer listed since the previous complete scan.' if details_complete else f'Partial scan: Bing reported {total_backlinks:,} inbound links; {new_count:,} newly observed. Missing-link totals are withheld because the full detail list was not retrieved.'))
         }
     except ValueError as exc:
@@ -3886,6 +3888,7 @@ def public_backlink_lookup(url: str, limit: int = 100):
         'in_latest_release': rank.get('in_latest'),
         'common_crawl_crawled': common_crawl.get('crawled'),
         'referring_domains': referring_domains[:limit],
+        'rank_data': rank,
         'cached': False,
         'note': 'Common Crawl domain-level link graph. It does not provide individual referring-page URLs, anchor text, individual backlink totals or daily link-created dates. Counts are a sample of the web, not a complete commercial backlink index.'
     }
@@ -5816,6 +5819,156 @@ def free_backlink_lookup(url: str, request: FastAPIRequest):
         ),
         'count_definition': free.get('count_definition'),
         'note': free.get('note')
+    }
+
+
+
+
+# --- Expanded free backlink profile explorer -------------------------------
+# OpenPageScore provides the public Common Crawl domain graph. This is useful
+# for domain-level competitor research, but it is not a proprietary page-level
+# backlink crawler and does not return linking page URLs or anchor text.
+_OPENSCORE_OUT_CACHE = {}
+_OPENSCORE_OUT_CACHE_TTL = 21600
+
+
+@app.get('/api/backlinks/explorer')
+def backlink_profile_explorer(url: str, request: FastAPIRequest,
+                              competitors: str = '', limit: int = 100):
+    _check_public_backlink_rate_limit(request)
+    try:
+        target = _validate_public_backlink_target(url)
+        target_domain = normalize_site_domain(target)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    limit = max(10, min(int(limit or 100), 1000))
+    raw_competitors = [item.strip() for item in re.split(r'[,;\n]+', str(competitors or '')) if item.strip()]
+    if len(raw_competitors) > 3:
+        raise HTTPException(400, 'Enter no more than three competitor domains.')
+    competitor_domains = []
+    for raw in raw_competitors:
+        try:
+            candidate = normalize_site_domain(raw)
+        except ValueError:
+            raise HTTPException(400, 'Invalid competitor website: ' + raw[:180])
+        if candidate != target_domain and candidate not in competitor_domains:
+            competitor_domains.append(candidate)
+
+    # Existing cached rank + inbound-domain lookup.
+    profile = public_backlink_lookup(url=target_domain, limit=1000)
+    rank = profile.get('rank_data') if isinstance(profile.get('rank_data'), dict) else {}
+
+    # Cache the outbound-domain list separately because it does not change
+    # between the same Common Crawl data releases.
+    now = datetime.now(timezone.utc).timestamp()
+    outbound_cached = _OPENSCORE_OUT_CACHE.get(target_domain)
+    if outbound_cached and now - outbound_cached['cached_at'] < _OPENSCORE_OUT_CACHE_TTL:
+        outbound_payload = outbound_cached['data']
+    else:
+        outbound_payload = _openpagescore_get('links', {
+            'domain': target_domain, 'direction': 'out', 'limit': 1000
+        })
+        _OPENSCORE_OUT_CACHE[target_domain] = {'cached_at': now, 'data': outbound_payload}
+
+    inbound_rows = profile.get('referring_domains') or []
+    outbound_rows = _normalize_openpagescore_link_rows(outbound_payload)
+    try:
+        outbound_total = int(outbound_payload.get('total') or len(outbound_rows))
+    except (TypeError, ValueError):
+        outbound_total = len(outbound_rows)
+
+    comparison_rows = []
+    link_gap_rows = []
+    comparison_error = ''
+    link_gap_error = ''
+    skipped_competitors = []
+    if competitor_domains:
+        try:
+            bulk_payload = _openpagescore_get('bulk', {
+                'domains': ','.join([target_domain] + competitor_domains)
+            })
+            comparison_rows = _openpagescore_rows(bulk_payload)
+        except HTTPException as exc:
+            comparison_error = str(exc.detail)
+        try:
+            gap_payload = _openpagescore_get('linkgap', {
+                'domain': target_domain,
+                'competitor': ','.join(competitor_domains),
+                'limit': limit
+            })
+            skipped_competitors = gap_payload.get('skipped') or [] if isinstance(gap_payload, dict) else []
+            for item in _openpagescore_rows(gap_payload):
+                if not isinstance(item, dict):
+                    continue
+                domain = str(item.get('domain') or item.get('referring_domain') or item.get('linking_domain') or '').strip().lower().rstrip('.')
+                if not domain or domain == target_domain:
+                    continue
+                links_to = item.get('links_to') or item.get('competitors') or []
+                if isinstance(links_to, str):
+                    links_to = [links_to]
+                link_gap_rows.append({
+                    'domain': domain,
+                    'count': item.get('count') if item.get('count') is not None else len(links_to),
+                    'links_to': links_to if isinstance(links_to, list) else [],
+                    'openpage_score': item.get('openpage_score') or item.get('openpagescore'),
+                    'pagerank_score': item.get('pagerank_score'),
+                    'crawl_priority': item.get('crawl_priority'),
+                    'last_seen': item.get('last_seen')
+                })
+        except HTTPException as exc:
+            link_gap_error = str(exc.detail)
+
+    latest = rank.get('latest') if isinstance(rank.get('latest'), dict) else {}
+    common_crawl = rank.get('common_crawl') if isinstance(rank.get('common_crawl'), dict) else {}
+    positions = rank.get('positions') if isinstance(rank.get('positions'), dict) else {}
+    return {
+        'ok': True,
+        'target': target_domain,
+        'provider': 'OpenPageScore / Common Crawl',
+        'source_url': 'https://openpagescore.com/',
+        'data_release': profile.get('data_release'),
+        'scope': 'Public domain-level link graph, covering the latest four quarterly releases (about 12 months).',
+        'overview': {
+            'openpage_score': profile.get('openpage_score'),
+            'pagerank_score': profile.get('pagerank_score'),
+            'crawl_priority': profile.get('crawl_priority'),
+            'latest_openpage_score': profile.get('latest_openpage_score'),
+            'latest_pagerank_score': latest.get('pagerank_score'),
+            'latest_crawl_priority': latest.get('crawl_priority'),
+            'referring_domains_latest_release': profile.get('referring_domains_latest_release'),
+            'linked_domains_latest_release': rank.get('domains_out'),
+            'referring_domains_12_months': profile.get('referring_domains_12_months'),
+            'linked_domains_12_months': outbound_total,
+            'hosts': rank.get('n_hosts'),
+            'common_crawl_in_latest': common_crawl.get('in_latest'),
+            'common_crawl_crawled': common_crawl.get('crawled'),
+            'releases_present': profile.get('releases_present'),
+            'releases_averaged': profile.get('releases_averaged'),
+            'periods': profile.get('periods') or [],
+            'link_profile': rank.get('link_profile'),
+            'global_rank': positions.get('openpagescore_global'),
+            'global_domains_ranked': positions.get('domains_ranked'),
+            'tld_rank': positions.get('openpagescore_tld'),
+            'tld_domains_ranked': positions.get('domains_tld')
+        },
+        'referring_domains': inbound_rows[:limit],
+        'referring_domains_total': profile.get('referring_domains_total'),
+        'outgoing_domains': outbound_rows[:limit],
+        'outgoing_domains_total': outbound_total,
+        'competitors': competitor_domains,
+        'competitor_metrics': comparison_rows,
+        'competitor_error': comparison_error or None,
+        'link_gap': link_gap_rows,
+        'link_gap_total': len(link_gap_rows),
+        'link_gap_error': link_gap_error or None,
+        'skipped_competitors': skipped_competitors,
+        'fetched_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'note': (
+            'Counts and rows are domain-to-domain connections, not individual hyperlinks. '
+            'This public graph does not include referring-page URLs, anchor text, follow/nofollow attributes, '
+            'traffic estimates or a daily new/lost-link feed. It samples the web and is not a complete commercial backlink index.'
+        )
     }
 
 
