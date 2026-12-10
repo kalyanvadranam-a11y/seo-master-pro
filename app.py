@@ -4955,7 +4955,14 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
     topic_query = " ".join(topic_tokens[:4])
     market = "" if country == "Any" else country
     search_query = " ".join(part for part in [variant, topic_query, market, "-site:" + target_domain] if part).strip()[:700]
-    organic_items, provider, provider_note = _search_organic_web(search_query, country, 10)
+    try:
+        organic_items, provider, provider_note = _search_organic_web(search_query, country, 10)
+    except HTTPException as exc:
+        # Keep the useful curated directory available even if a public search
+        # provider is temporarily blocked, rate-limited or unavailable.
+        organic_items = []
+        provider = "Curated platform list (live search unavailable)"
+        provider_note = str(exc.detail or "Public search is temporarily unavailable.")
 
     curated_domains = {item["domain"] for item in curated}
     search_candidates, seen_domains = [], set(curated_domains)
