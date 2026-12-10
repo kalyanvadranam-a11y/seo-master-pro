@@ -5461,8 +5461,8 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
                 })
                 if len(search_candidates) >= 150:
                     break
-        if len(search_candidates) >= 150:
-            break
+            if len(search_candidates) >= 150:
+                break
 
     return {
         "ok": True,
