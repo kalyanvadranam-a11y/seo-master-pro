@@ -4536,6 +4536,479 @@ def backlink_finder(url: str, request: FastAPIRequest, mode: str = 'existing',
     }
 
 
+
+# Curated free-first platforms where a site owner can publish useful material,
+# create a relevant profile, or submit a legitimate business/site listing.
+# Link attributes are deliberately not guessed: each publisher can change them.
+_FREE_BACKLINK_SITES = [
+    {
+        "name": "PostArticleNow",
+        "url": "https://postarticlenow.com/",
+        "category": "article",
+        "access": "Free account; manual review",
+        "best_for": "Companies, agencies, local services, products and useful business articles",
+        "how_to": "Register, choose Submit Article, select a relevant category, and submit an original article with your genuine website URL. The site says review may take 1–2 days.",
+        "link_note": "A website URL is displayed on published entries; rel/follow status is not verified.",
+        "tags": ["business", "company", "agency", "service", "local", "product", "employment", "jobs", "education", "technology", "finance"],
+        "region": "Global; country categories include India"
+    },
+    {
+        "name": "Medium",
+        "url": "https://medium.com/",
+        "category": "article",
+        "access": "Free account; optional paid membership",
+        "best_for": "Original explainers, guides, case studies and editorial articles",
+        "how_to": "Create an account, write an original story for Medium readers, and add a contextual link only where it helps the reader.",
+        "link_note": "External links may be qualified; do not assume a dofollow backlink.",
+        "tags": ["blog", "article", "education", "technology", "business", "marketing", "jobs", "career"]
+    },
+    {
+        "name": "Blogger",
+        "url": "https://www.blogger.com/",
+        "category": "article",
+        "access": "Free",
+        "best_for": "A focused blog with original posts related to your website",
+        "how_to": "Create a free blog, publish useful original posts, and link to the most relevant page on your main website.",
+        "link_note": "You control links in your own post; avoid thin satellite blogs made only for links.",
+        "tags": ["blog", "article", "education", "technology", "business", "jobs", "career", "news"]
+    },
+    {
+        "name": "WordPress.com",
+        "url": "https://wordpress.com/",
+        "category": "article",
+        "access": "Free plan; paid upgrades optional",
+        "best_for": "A genuine supporting blog, tutorials, resources and company updates",
+        "how_to": "Start a free WordPress.com site and publish unique, useful content related to your main website.",
+        "link_note": "External link attributes and visibility can vary; publish for readers, not link volume.",
+        "tags": ["blog", "article", "business", "technology", "education", "jobs", "career", "marketing"]
+    },
+    {
+        "name": "Substack",
+        "url": "https://substack.com/",
+        "category": "article",
+        "access": "Free to start; paid subscriptions optional",
+        "best_for": "Newsletters, industry updates, original research and recurring content",
+        "how_to": "Create a publication, publish an original post, and include a relevant source link or author/site reference.",
+        "link_note": "Link attributes are platform-controlled and may change.",
+        "tags": ["newsletter", "news", "article", "business", "education", "jobs", "career", "technology"]
+    },
+    {
+        "name": "Tumblr",
+        "url": "https://www.tumblr.com/",
+        "category": "article",
+        "access": "Free account",
+        "best_for": "Visual stories, short explainers, creative posts and niche communities",
+        "how_to": "Create a public blog and post original material with a natural link where relevant.",
+        "link_note": "Do not mass-post repeated or spun descriptions; link treatment varies.",
+        "tags": ["blog", "creative", "image", "design", "article", "entertainment", "technology"]
+    },
+    {
+        "name": "DEV Community",
+        "url": "https://dev.to/",
+        "category": "article",
+        "access": "Free account",
+        "best_for": "Developer tutorials, programming guides, engineering case studies and open-source projects",
+        "how_to": "Create a developer account and publish a substantive technical article that fits the community.",
+        "link_note": "Community links are not guaranteed ranking signals; keep the article technical and useful.",
+        "tags": ["developer", "technology", "software", "programming", "engineering", "coding", "computer"]
+    },
+    {
+        "name": "Hashnode",
+        "url": "https://hashnode.com/",
+        "category": "article",
+        "access": "Free account",
+        "best_for": "Technical blogs, software engineering, development tutorials and product documentation",
+        "how_to": "Create a blog, publish an original technical article, and add relevant contextual references.",
+        "link_note": "Check the published page and current link attributes after posting.",
+        "tags": ["developer", "technology", "software", "programming", "engineering", "coding"]
+    },
+    {
+        "name": "LinkedIn Articles",
+        "url": "https://www.linkedin.com/",
+        "category": "article",
+        "access": "Free account",
+        "best_for": "Professional insights, company news, hiring updates, career advice and industry commentary",
+        "how_to": "Publish a useful professional article or post and link to the relevant resource on your website.",
+        "link_note": "Best for professional reach and referral traffic; no ranking benefit is promised.",
+        "tags": ["business", "professional", "jobs", "employment", "career", "hiring", "marketing", "technology"]
+    },
+    {
+        "name": "Speaker Deck",
+        "url": "https://speakerdeck.com/",
+        "category": "pdf",
+        "access": "Free account; check current upload limits",
+        "best_for": "Presentation decks, research summaries, tutorials and visual explainers",
+        "how_to": "Prepare an original presentation, upload it, and add your website as a relevant source or author reference where allowed.",
+        "link_note": "A public deck is not a guaranteed followed backlink; check the published page.",
+        "tags": ["presentation", "pdf", "document", "education", "technology", "business", "design"]
+    },
+    {
+        "name": "Issuu",
+        "url": "https://issuu.com/",
+        "category": "pdf",
+        "access": "Free/limited plan; paid features available",
+        "best_for": "Magazines, brochures, catalogs, reports and PDF publications",
+        "how_to": "Check the current free plan, upload an original publication, and include clear source information and relevant links.",
+        "link_note": "Plan limits and link features vary; verify before preparing a document.",
+        "tags": ["pdf", "document", "publication", "magazine", "brochure", "catalog", "design"]
+    },
+    {
+        "name": "Calaméo",
+        "url": "https://www.calameo.com/",
+        "category": "pdf",
+        "access": "Free/limited plan; paid features available",
+        "best_for": "Publications, catalogs, brochures, reports and digital magazines",
+        "how_to": "Review the free plan, upload a useful PDF publication, and add source links where the plan permits.",
+        "link_note": "Do not assume every document link is crawlable or followed.",
+        "tags": ["pdf", "document", "publication", "magazine", "brochure", "catalog"]
+    },
+    {
+        "name": "Pinterest",
+        "url": "https://www.pinterest.com/",
+        "category": "bookmark",
+        "access": "Free account",
+        "best_for": "Infographics, job graphics, checklists, tutorials, product visuals and image-led resources",
+        "how_to": "Create a relevant Pin, use an accurate title and description, and set the destination URL to the exact useful page.",
+        "link_note": "Treat as discovery and referral traffic; do not rely on it as a followed SEO link.",
+        "tags": ["image", "infographic", "bookmark", "design", "jobs", "career", "education", "product", "visual"]
+    },
+    {
+        "name": "Flipboard",
+        "url": "https://flipboard.com/",
+        "category": "bookmark",
+        "access": "Free account",
+        "best_for": "Curating useful articles and sharing news or editorial resources",
+        "how_to": "Create a topic magazine and curate only relevant, high-quality stories from your own site and other publishers.",
+        "link_note": "Curation/discovery channel; link attributes and indexing are not guaranteed.",
+        "tags": ["bookmark", "news", "article", "jobs", "career", "education", "technology"]
+    },
+    {
+        "name": "Reddit",
+        "url": "https://www.reddit.com/",
+        "category": "community",
+        "access": "Free account",
+        "best_for": "Genuine participation in relevant topic communities and answering questions",
+        "how_to": "Read each community's rules, contribute useful answers first, and share your page only when it directly helps the discussion.",
+        "link_note": "Self-promotion may be removed; community links are not a guaranteed SEO backlink.",
+        "tags": ["community", "forum", "technology", "jobs", "career", "education", "business"]
+    },
+    {
+        "name": "Quora",
+        "url": "https://www.quora.com/",
+        "category": "community",
+        "access": "Free account",
+        "best_for": "Detailed answers to questions in your field",
+        "how_to": "Answer specific questions with original information; include your website only when it genuinely supports the answer.",
+        "link_note": "Use for expertise and referral traffic, not mass link drops.",
+        "tags": ["community", "q&a", "education", "jobs", "career", "technology", "business"]
+    },
+    {
+        "name": "Behance",
+        "url": "https://www.behance.net/",
+        "category": "image",
+        "access": "Free account",
+        "best_for": "Original creative portfolios, graphic design, visual campaigns and infographics",
+        "how_to": "Publish a complete project with original visuals, project context and your portfolio or relevant page link.",
+        "link_note": "Portfolio/referral opportunity; verify how the live profile and project links are rendered.",
+        "tags": ["image", "design", "creative", "portfolio", "infographic", "visual"]
+    },
+    {
+        "name": "Dribbble",
+        "url": "https://dribbble.com/",
+        "category": "image",
+        "access": "Free account; some features are paid",
+        "best_for": "Design portfolios, UI/UX work, illustrations and creative projects",
+        "how_to": "Create a genuine designer profile and publish original shots or project work; include a relevant portfolio URL.",
+        "link_note": "Some features are paid; check profile/link options before using.",
+        "tags": ["image", "design", "creative", "portfolio", "ui", "ux", "visual"]
+    },
+    {
+        "name": "Flickr",
+        "url": "https://www.flickr.com/",
+        "category": "image",
+        "access": "Free account with limits; paid plan available",
+        "best_for": "Original photographs, visual assets and image collections",
+        "how_to": "Upload images you own, write accurate descriptions, and use profile or photo links only where permitted.",
+        "link_note": "Use only original/licensed images; no followed link is promised.",
+        "tags": ["image", "photo", "photography", "visual", "creative"]
+    },
+    {
+        "name": "Imgur",
+        "url": "https://imgur.com/",
+        "category": "image",
+        "access": "Free account",
+        "best_for": "Public image posts and visual explainers that suit the community",
+        "how_to": "Share original, relevant images and follow Imgur's community rules; add a site reference only where appropriate.",
+        "link_note": "Not a directory; links may be moderated and should not be posted as spam.",
+        "tags": ["image", "infographic", "visual", "community"]
+    },
+    {
+        "name": "Google Business Profile",
+        "url": "https://www.google.com/business/",
+        "category": "directory",
+        "access": "Free; eligibility and verification required",
+        "best_for": "Eligible businesses that meet customers in person or serve a defined local area",
+        "how_to": "Create and verify a real eligible business profile, then add the official website and accurate business details.",
+        "link_note": "Not for a website-only project without an eligible business; local listing, not a generic backlink directory.",
+        "tags": ["business", "local", "service", "agency", "company", "store"]
+    },
+    {
+        "name": "Bing Places",
+        "url": "https://www.bingplaces.com/",
+        "category": "directory",
+        "access": "Free; business eligibility and verification required",
+        "best_for": "Eligible local businesses and service providers",
+        "how_to": "Claim or create the genuine business listing, verify ownership, and add the correct business website.",
+        "link_note": "A local business citation; unsuitable for sites that do not represent an eligible business.",
+        "tags": ["business", "local", "service", "agency", "company", "store"]
+    },
+    {
+        "name": "GoodFirms",
+        "url": "https://www.goodfirms.co/",
+        "category": "directory",
+        "access": "Free profile options; eligibility and paid options may vary",
+        "best_for": "Software companies, IT agencies, consultants and service providers",
+        "how_to": "Check category eligibility, create or claim a company profile, and provide verifiable business details.",
+        "link_note": "Company listing, not a generic blog backlink; review current listing terms.",
+        "tags": ["business", "agency", "software", "technology", "company", "service", "it"]
+    },
+    {
+        "name": "Clutch",
+        "url": "https://clutch.co/",
+        "category": "directory",
+        "access": "Free company profile options; paid promotion available",
+        "best_for": "B2B agencies, software firms and professional service companies",
+        "how_to": "Create or claim a genuine company profile and complete services, location, portfolio and client information.",
+        "link_note": "Best for eligible B2B providers; do not submit an unrelated content website as an agency.",
+        "tags": ["business", "agency", "software", "technology", "company", "service", "it"]
+    },
+    {
+        "name": "Product Hunt",
+        "url": "https://www.producthunt.com/",
+        "category": "directory",
+        "access": "Free to create/submit a product; account required",
+        "best_for": "Launching a real software product, app, SaaS tool or digital product",
+        "how_to": "Submit a genuine product launch with an accurate description, screenshots and official product URL.",
+        "link_note": "Only relevant for an actual product launch; not for generic job/blog pages.",
+        "tags": ["software", "saas", "product", "startup", "technology", "app", "tool"]
+    },
+    {
+        "name": "GitHub",
+        "url": "https://github.com/",
+        "category": "profile",
+        "access": "Free account for public profiles and repositories",
+        "best_for": "Open-source projects, technical documentation, code samples and developer tools",
+        "how_to": "Create a genuine developer profile or public repository and link to relevant documentation or project pages.",
+        "link_note": "Use only when the repository/project is real; profile links are not a general-purpose backlink tactic.",
+        "tags": ["software", "developer", "technology", "programming", "engineering", "open-source"]
+    },
+    {
+        "name": "About.me",
+        "url": "https://about.me/",
+        "category": "profile",
+        "access": "Free profile option; premium features available",
+        "best_for": "A genuine founder, creator, freelancer or professional profile",
+        "how_to": "Create a complete personal/professional profile and add your main website in the website field where available.",
+        "link_note": "Use for a real person or brand representative, not fabricated profiles.",
+        "tags": ["profile", "professional", "freelancer", "creator", "business", "agency"]
+    },
+    {
+        "name": "Gravatar",
+        "url": "https://gravatar.com/",
+        "category": "profile",
+        "access": "Free account",
+        "best_for": "A consistent author profile associated with genuine writing and publishing accounts",
+        "how_to": "Create a real profile, add your website if the profile settings allow it, and use the same author identity on relevant platforms.",
+        "link_note": "Profile visibility and link attributes can vary; not a standalone link-building campaign.",
+        "tags": ["profile", "author", "blog", "professional", "writer"]
+    },
+    {
+        "name": "F6S",
+        "url": "https://www.f6s.com/",
+        "category": "profile",
+        "access": "Free startup profile options; eligibility applies",
+        "best_for": "Startups, founders, accelerators and early-stage technology companies",
+        "how_to": "Create a genuine founder/startup profile and complete company, product and website details.",
+        "link_note": "Relevant to actual startups; not a generic article directory.",
+        "tags": ["startup", "technology", "software", "company", "business", "saas"]
+    }
+]
+
+_FREE_BACKLINK_SEARCH_VARIANTS = {
+    "all": [
+        '"free article submission sites" OR "submit an article" directory',
+        '"free website submission" OR "submit website" directory',
+        '"free PDF sharing" OR "publish presentation" platform',
+        '"free image submission" OR "infographic submission" sites',
+        '"free social bookmarking" OR "submit bookmark" websites',
+        '"free business directory" OR "add company listing" submit'
+    ],
+    "article": [
+        '"free article submission sites" submit article website link',
+        '"publish an article" free platform external website link',
+        '"article directory" "submit article" register free',
+        '"write for us" free guest contribution guidelines'
+    ],
+    "pdf": [
+        '"free PDF publishing" upload document public platform',
+        '"free presentation sharing" upload slides website link',
+        '"publish digital magazine" free PDF platform'
+    ],
+    "image": [
+        '"free image sharing" public portfolio submit images website profile',
+        '"infographic submission sites" free submit infographic',
+        '"free design portfolio" publish project profile website link'
+    ],
+    "bookmark": [
+        '"free social bookmarking sites" submit website URL',
+        '"save and share website" free bookmarking platform',
+        '"content curation platform" submit article link'
+    ],
+    "directory": [
+        '"free website directory" submit website listing',
+        '"free business directory" add business website listing',
+        '"company profile directory" free submit business website'
+    ],
+    "profile": [
+        '"free profile creation sites" add website URL profile',
+        '"professional member directory" create profile website field',
+        '"startup directory" free company profile submit'
+    ],
+    "community": [
+        '"community" "submit a resource" relevant industry website',
+        '"professional forum" create profile website link rules',
+        '"question answer community" share useful resource link rules'
+    ],
+    "guest": [
+        '"write for us" "guest post guidelines" accept contributors',
+        '"contribute an article" editorial guidelines website',
+        '"submit guest article" free contributor guidelines'
+    ],
+    "resource": [
+        '"resource page" suggest a resource submit website',
+        '"useful links" "suggest a resource" industry website'
+    ],
+    "association": [
+        '"professional association" member directory join listing',
+        '"industry association" company member directory application'
+    ],
+    "partner": [
+        '"partner directory" submit company profile',
+        '"supplier directory" add company listing free'
+    ],
+    "roundup": [
+        '"expert roundup" invite contributors industry',
+        '"expert contributor" apply industry article'
+    ]
+}
+
+
+@app.get('/api/backlink-sites')
+def free_backlink_site_directory(url: str, request: FastAPIRequest,
+                                 category: str = "all", country: str = "India",
+                                 topic: str = "", batch: int = 0):
+    """Return curated free-first submission platforms plus fresh public-search candidates."""
+    if category not in _DIRECT_BACKLINK_CATEGORIES:
+        raise HTTPException(400, "Choose a valid backlink type.")
+    allowed_countries = {
+        "India", "United States", "United Kingdom", "Canada",
+        "Australia", "Germany", "Singapore", "United Arab Emirates", "Any"
+    }
+    if country not in allowed_countries:
+        raise HTTPException(400, "Choose a supported target country.")
+    try:
+        website_url, target_domain = _link_campaign_url(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    batch = max(0, min(int(batch or 0), 100))
+    _check_link_prospect_search_limit(request)
+
+    detected_topic = str(topic or "").strip()[:180]
+    if not detected_topic:
+        detected_topic = _backlink_topic_from_url(website_url, target_domain)
+    topic_words = set(re.findall(r"[a-z0-9]{3,}", detected_topic.lower()))
+    ignore_words = {"with", "from", "this", "that", "your", "best", "home", "page", "online", "website", "official", "the"}
+    topic_words -= ignore_words
+
+    curated = []
+    for source in _FREE_BACKLINK_SITES:
+        if category != "all" and source["category"] != category:
+            continue
+        source_domain = (urlparse(source["url"]).hostname or "").lower()
+        if source_domain == target_domain or source_domain.endswith("." + target_domain):
+            continue
+        tags = set(source.get("tags") or [])
+        matched = topic_words.intersection(tags)
+        item = dict(source)
+        item["domain"] = source_domain
+        item["backlink_type"] = source["category"].replace("_", " ").title()
+        item["source"] = "Curated free-first platform list"
+        item["placement_verified"] = False
+        item["relevance"] = "Potential niche fit" if matched else "General platform"
+        curated.append(item)
+
+    # When a user asks for more, move through distinct search intents so the
+    # tool discovers new candidate platforms rather than repeating one query.
+    variants = _FREE_BACKLINK_SEARCH_VARIANTS.get(category, _FREE_BACKLINK_SEARCH_VARIANTS["all"])
+    variant = variants[batch % len(variants)]
+    topic_tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9+.#-]*", detected_topic)
+    topic_query = " ".join(topic_tokens[:4])
+    market = "" if country == "Any" else country
+    search_query = " ".join(part for part in [variant, topic_query, market, "-site:" + target_domain] if part).strip()[:700]
+    organic_items, provider, provider_note = _search_organic_web(search_query, country, 10)
+
+    curated_domains = {item["domain"] for item in curated}
+    search_candidates, seen_domains = [], set(curated_domains)
+    for result in organic_items:
+        candidate = str(result.get("url") or "").strip() if isinstance(result, dict) else ""
+        parsed = urlparse(candidate)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            continue
+        domain = parsed.hostname.lower().rstrip(".")
+        if domain == target_domain or domain.endswith("." + target_domain) or domain in seen_domains:
+            continue
+        seen_domains.add(domain)
+        search_candidates.append({
+            "name": str(result.get("title") or domain)[:300],
+            "title": str(result.get("title") or domain)[:300],
+            "url": parsed._replace(fragment="").geturl(),
+            "domain": domain,
+            "category": category,
+            "backlink_type": "Search candidate — review manually",
+            "access": "Not verified — check the site's current terms",
+            "best_for": str(result.get("description") or "Public search result; inspect the page before submitting.")[:500],
+            "how_to": "Open the official result, find its submission or contributor rules, and confirm that your website/topic is eligible before creating an account.",
+            "link_note": "Submission acceptance and link attributes have not been verified.",
+            "region": country,
+            "source": provider,
+            "placement_verified": False,
+            "relevance": "Search result — manual review required"
+        })
+        if len(search_candidates) >= 10:
+            break
+
+    google_url = "https://www.google.com/search?q=" + quote(search_query, safe="")
+    return {
+        "ok": True,
+        "target_website": website_url,
+        "target_domain": target_domain,
+        "topic_detected": detected_topic,
+        "category": category,
+        "country": country,
+        "batch": batch,
+        "curated_count": len(curated),
+        "search_count": len(search_candidates),
+        "results_count": len(curated) + len(search_candidates),
+        "results": curated + search_candidates,
+        "query": search_query,
+        "google_search_url": google_url,
+        "provider": provider,
+        "provider_note": provider_note,
+        "has_more": True,
+        "notice": "The curated rows are free-first publishing, profile, sharing or business-listing platforms; free features and eligibility can change. Search candidates are unverified public-web results. These are submission opportunities, not backlinks already created. Open each site and submit original, relevant material yourself. No DA/DR or dofollow claims are made."
+    }
+
+
 @app.get('/api/backlink-prospects/direct')
 def direct_backlink_prospects(url: str, category: str, country: str,
                               request: FastAPIRequest, topic: str = ''):
