@@ -433,7 +433,7 @@ async function runFullWebsiteKeywordAudit(){
  go('onpagewriter');
  runOnPageSeoWriter();
 }
-function runAudit(){let url=document.getElementById('auditurl').value.trim();if(!url)return alert('Enter a website URL.');let s=document.getElementById('auditstatus');s.textContent='Fetching and analyzing page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'auditresult');s.textContent='Audit complete.';auditCount++;document.getElementById('m-audit').textContent=auditCount;}catch(e){s.textContent=e.message}}
+async function runAudit(){let url=document.getElementById('auditurl').value.trim();if(!url)return alert('Enter a website URL.');let s=document.getElementById('auditstatus');s.textContent='Fetching and analyzing page…';try{let r=await fetch('/api/audit?url='+encodeURIComponent(url));let d=await r.json();if(!r.ok)throw Error(d.detail);showAudit(d,'auditresult');s.textContent='Audit complete.';auditCount++;document.getElementById('m-audit').textContent=auditCount;}catch(e){s.textContent=e.message}}
 async function runCompetitor(){
  const own=document.getElementById('compownurl').value.trim();
  const raw=document.getElementById('compurls').value.trim();
