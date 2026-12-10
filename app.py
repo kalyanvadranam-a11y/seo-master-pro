@@ -1307,7 +1307,8 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
             'average_seo_score': round(sum(float(item.get('score') or 0) for item in pages) / len(pages), 1) if pages else 0,
             'google_keyword_suggestions': sum(len((item.get('draft', {}).get('keyword_research') or {}).get('suggestions') or []) for item in pages),
             'existing_keyword_count': len(sitewide_keyword_map),
-            'pages_with_existing_keywords': sum(1 for item in pages if item.get('existing_keywords'))
+            'pages_with_existing_keywords': sum(1 for item in pages if item.get('existing_keywords')),
+            'body_only_keyword_count': sum(1 for item in sitewide_keyword_map.values() if item['body_only_pages'] > 0)
         },
         'crawl': {
             'page_limit': max_pages,
