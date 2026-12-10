@@ -937,7 +937,19 @@ function renderDailyBacklinkTracker(data){
  )+'</tbody></table></div></div>';
  const cost=data.cached?'Cached result — no new DataForSEO request was made.':
   data.provider_cost_usd===null||data.provider_cost_usd===undefined?'DataForSEO did not return a cost value.':
-  'Reported API request cost: 
+  'DataForSEO reported request cost: '+Number(data.provider_cost_usd).toFixed(5)+' USD.';
+ const note='<div class="backlink-help" style="margin-top:12px"><b>Target:</b> '+esc(data.target||'')+
+  ' · <b>Provider:</b> '+esc(data.provider||'DataForSEO')+
+  ' · <b>History:</b> '+esc(data.date_from||'')+' to '+esc(data.date_to||'')+
+  '<br><b>Billing:</b> '+esc(cost)+
+  '<br>'+esc(data.timezone_note||'')+
+  '<br>'+esc(data.count_note||'')+'</div>';
+ result.innerHTML=cards+table+note;
+ result.classList.remove('hidden');
+}
+function exportBacklinkExplorer(kind){
+ if(!backlinkExplorerData)return;
+ const data=backlinkExplorerData;
  let rows=[],filename='backlink-report.csv';
  if(kind==='inbound'){
   rows=[['Referring domain','OpenPageScore','PageRank Score','Crawl Priority','Last seen']];
