@@ -12,7 +12,7 @@ from openpyxl import load_workbook
 from pypdf import PdfReader
 from docx import Document as DocxDocument
 import xml.etree.ElementTree as ET
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timezone, timedelta
 from pathlib import Path
 
 BASE=Path(__file__).parent
@@ -3894,6 +3894,154 @@ def public_backlink_lookup(url: str, limit: int = 100):
     }
     _OPENSCORE_CACHE[domain] = {'cached_at': now, 'data': result}
     return result
+
+
+class DailyBacklinkRequest(BaseModel):
+    site_url: str
+    client_date: str = ''
+
+
+_DATAFORSEO_DAILY_CACHE = {}
+_DATAFORSEO_DAILY_CACHE_TTL = 1800
+
+
+@app.post('/api/backlinks/dataforseo/daily')
+def daily_backlink_changes(request: DailyBacklinkRequest):
+    """Return DataForSEO's daily new/lost backlink and referring-domain time series."""
+    try:
+        domain = normalize_site_domain(request.site_url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    login = (os.environ.get('DATAFORSEO_LOGIN') or '').strip()
+    password = (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()
+    if not login or not password:
+        raise HTTPException(
+            503,
+            'Daily backlink tracking needs DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in the Render service Environment.'
+        )
+
+    today_text = (request.client_date or '').strip()
+    if not re.fullmatch(r'\\d{4}-\\d{2}-\\d{2}', today_text):
+        today_text = date.today().isoformat()
+    try:
+        requested_day = datetime.strptime(today_text, '%Y-%m-%d').date()
+    except ValueError:
+        raise HTTPException(400, 'The requested date is invalid.')
+
+    cache_key = (domain, today_text)
+    now_ts = datetime.now(timezone.utc).timestamp()
+    cached = _DATAFORSEO_DAILY_CACHE.get(cache_key)
+    if cached and now_ts - cached['cached_at'] < _DATAFORSEO_DAILY_CACHE_TTL:
+        data = dict(cached['data'])
+        data['cached'] = True
+        return data
+
+    date_from = (requested_day - timedelta(days=29)).isoformat()
+    payload = [{
+        'target': domain,
+        'date_from': date_from,
+        'date_to': today_text,
+        'group_range': 'day',
+        'include_subdomains': True
+    }]
+    credentials = __import__('base64').b64encode(
+        (login + ':' + password).encode('utf-8')
+    ).decode('ascii')
+    req = Request(
+        'https://api.dataforseo.com/v3/backlinks/timeseries_new_lost_summary/live',
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Authorization': 'Basic ' + credentials,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': 'SEO-Master-Pro/1.3'
+        },
+        method='POST'
+    )
+    try:
+        with urlopen(req, timeout=45) as response:
+            api_data = json.loads(response.read(3_000_000).decode('utf-8', 'replace'))
+    except HTTPError as exc:
+        detail = ''
+        try:
+            error_data = json.loads(exc.read(20000).decode('utf-8', 'replace'))
+            detail = str(error_data.get('status_message') or (error_data.get('error') or {}).get('message') or '')
+        except Exception:
+            pass
+        if exc.code in (401, 403):
+            raise HTTPException(502, 'DataForSEO rejected the account credentials. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in Render Environment.')
+        if exc.code == 402:
+            raise HTTPException(402, 'DataForSEO requires an active balance or paid account access for this backlinks request.')
+        if exc.code == 429:
+            raise HTTPException(429, 'DataForSEO rate limit reached. Wait before requesting daily backlink data again.')
+        raise HTTPException(502, 'DataForSEO returned HTTP ' + str(exc.code) + (': ' + detail[:220] if detail else '.'))
+    except (URLError, TimeoutError, socket.timeout):
+        raise HTTPException(502, 'Could not reach DataForSEO. Try the daily backlink check again.')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(502, 'DataForSEO returned an unreadable response.')
+
+    if not isinstance(api_data, dict):
+        raise HTTPException(502, 'DataForSEO returned an unexpected response.')
+    if api_data.get('status_code') != 20000:
+        status_message = str(api_data.get('status_message') or 'DataForSEO request was rejected.')
+        raise HTTPException(502, 'DataForSEO error: ' + status_message[:260])
+
+    tasks = api_data.get('tasks') or []
+    task = tasks[0] if tasks and isinstance(tasks[0], dict) else {}
+    if task.get('status_code') != 20000:
+        task_message = str(task.get('status_message') or api_data.get('status_message') or 'No successful DataForSEO task was returned.')
+        raise HTTPException(502, 'DataForSEO task failed: ' + task_message[:260])
+    results = task.get('result') or []
+    result = results[0] if results and isinstance(results[0], dict) else {}
+    if not result:
+        raise HTTPException(502, 'DataForSEO did not return daily backlink time-series data for this domain.')
+
+    items = []
+    for item in result.get('items') or []:
+        if not isinstance(item, dict):
+            continue
+        stamp = str(item.get('date') or '')
+        items.append({
+            'date': stamp[:10],
+            'new_backlinks': int(item.get('new_backlinks') or 0),
+            'lost_backlinks': int(item.get('lost_backlinks') or 0),
+            'new_referring_domains': int(item.get('new_referring_domains') or 0),
+            'lost_referring_domains': int(item.get('lost_referring_domains') or 0),
+            'new_referring_main_domains': int(item.get('new_referring_main_domains') or 0),
+            'lost_referring_main_domains': int(item.get('lost_referring_main_domains') or 0)
+        })
+    items.sort(key=lambda item: item['date'])
+    today_item = next((item for item in items if item['date'] == today_text), None)
+    try:
+        cost_usd = float(api_data.get('cost') or task.get('cost') or 0)
+    except (TypeError, ValueError):
+        cost_usd = None
+
+    response_data = {
+        'ok': True,
+        'target': domain,
+        'provider': 'DataForSEO Backlinks API',
+        'today': today_text,
+        'date_from': date_from,
+        'date_to': today_text,
+        'today_available': today_item is not None,
+        'new_backlinks_today': today_item['new_backlinks'] if today_item else None,
+        'lost_backlinks_today': today_item['lost_backlinks'] if today_item else None,
+        'net_backlinks_today': (today_item['new_backlinks'] - today_item['lost_backlinks']) if today_item else None,
+        'new_referring_domains_today': today_item['new_referring_domains'] if today_item else None,
+        'lost_referring_domains_today': today_item['lost_referring_domains'] if today_item else None,
+        'daily_items': items,
+        'days_returned': len(items),
+        'provider_cost_usd': cost_usd,
+        'cached': False,
+        'timezone_note': 'DataForSEO returns daily buckets using UTC dates. The requested date is the calendar date sent by the browser.',
+        'count_note': 'New/lost counts describe changes detected in DataForSEO’s backlink index, not a guaranteed timestamp for when a publisher first placed or removed a link. Today’s bucket may be incomplete.'
+    }
+    _DATAFORSEO_DAILY_CACHE[cache_key] = {'cached_at': now_ts, 'data': response_data}
+    return response_data
+
+
 def _validate_public_backlink_target(value: str) -> str:
     raw = (value or '').strip()
     if not raw:
@@ -5737,8 +5885,8 @@ def provider_status():
             'verified_site_provider': 'Bing Webmaster Tools API',
             'note': 'Free link graph and verified-site data do not equal a complete commercial live backlink index.'
         },
-        'dataforseo_enabled': False,
-        'paid_data_requests_enabled': False
+        'dataforseo_enabled': bool((os.environ.get('DATAFORSEO_LOGIN') or '').strip() and (os.environ.get('DATAFORSEO_PASSWORD') or '').strip()),
+        'paid_data_requests_enabled': bool((os.environ.get('DATAFORSEO_LOGIN') or '').strip() and (os.environ.get('DATAFORSEO_PASSWORD') or '').strip())
     }
 
 
