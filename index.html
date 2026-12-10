@@ -1295,6 +1295,9 @@ function renderSocialMediaResults(result){
   socialOutputCard('YouTube title','youtube_title',result.youtube_title),
   socialOutputCard('YouTube description','youtube_description',result.youtube_description),
   socialOutputCard('LinkedIn caption','linkedin_caption',result.linkedin_caption),
+  socialOutputCard('TikTok caption','tiktok_caption',result.tiktok_caption),
+  socialOutputCard('Threads post','threads_post',result.threads_post),
+  socialOutputCard('WhatsApp Status','whatsapp_status',result.whatsapp_status),
   socialOutputCard('X post','x_post',result.x_post),
   socialOutputCard('Pinterest description','pinterest_description',result.pinterest_description),
   socialOutputCard('Call to action','call_to_action',result.call_to_action),
@@ -1305,6 +1308,8 @@ function renderSocialMediaResults(result){
   socialOutputCard('Facebook hashtags','hashtags.facebook',h.facebook),
   socialOutputCard('YouTube hashtags','hashtags.youtube',h.youtube),
   socialOutputCard('LinkedIn hashtags','hashtags.linkedin',h.linkedin),
+  socialOutputCard('TikTok hashtags','hashtags.tiktok',h.tiktok),
+  socialOutputCard('Threads hashtags','hashtags.threads',h.threads),
   socialOutputCard('X hashtags','hashtags.x',h.x),
   socialOutputCard('Pinterest hashtags','hashtags.pinterest',h.pinterest),
   socialOutputCard('Hashtag relevance note','hashtag_note',result.hashtag_note)
@@ -1321,11 +1326,12 @@ function socialMediaFullText(){
   ['SEO TITLE',d.seo_title],['SEO DESCRIPTION',d.seo_description],
   ['INSTAGRAM CAPTION',d.instagram_caption],['FACEBOOK CAPTION',d.facebook_caption],
   ['YOUTUBE TITLE',d.youtube_title],['YOUTUBE DESCRIPTION',d.youtube_description],
-  ['LINKEDIN CAPTION',d.linkedin_caption],['X POST',d.x_post],['PINTEREST DESCRIPTION',d.pinterest_description],
+  ['LINKEDIN CAPTION',d.linkedin_caption],['TIKTOK CAPTION',d.tiktok_caption],['THREADS POST',d.threads_post],['WHATSAPP STATUS',d.whatsapp_status],['X POST',d.x_post],['PINTEREST DESCRIPTION',d.pinterest_description],
   ['CALL TO ACTION',d.call_to_action],['ALT TEXT',d.alt_text],
   ['SEO KEYWORDS',(d.seo_keywords||[]).join(', ')],['SEO TAGS',(d.seo_tags||[]).join(', ')],
   ['INSTAGRAM HASHTAGS',(h.instagram||[]).join(' ')],['FACEBOOK HASHTAGS',(h.facebook||[]).join(' ')],
   ['YOUTUBE HASHTAGS',(h.youtube||[]).join(' ')],['LINKEDIN HASHTAGS',(h.linkedin||[]).join(' ')],
+  ['TIKTOK HASHTAGS',(h.tiktok||[]).join(' ')],['THREADS HASHTAGS',(h.threads||[]).join(' ')],
   ['X HASHTAGS',(h.x||[]).join(' ')],['PINTEREST HASHTAGS',(h.pinterest||[]).join(' ')],
   ['HASHTAG NOTE',d.hashtag_note],['HASHTAG STATUS',d.hashtag_status]
  ];
