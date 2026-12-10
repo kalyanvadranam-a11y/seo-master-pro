@@ -6019,6 +6019,8 @@ def social_content_model_status():
     api_key = (os.environ.get('GEMINI_API_KEY') or '').strip()
     configured_raw = (os.environ.get('GEMINI_MODEL') or '').strip()
     configured = re.sub(r'[^a-zA-Z0-9._-]', '', configured_raw) if configured_raw else 'gemini-3.5-flash-lite'
+    if configured.startswith('gemini-2.5-'):
+        configured = 'gemini-3.5-flash-lite'
     if not api_key:
         return {'ok': False, 'api_key_configured': False, 'configured_model': configured,
                 'api': 'Gemini Interactions API', 'available_models': []}
@@ -6164,7 +6166,7 @@ async def social_content_generator(
 
     configured_raw = (os.environ.get('GEMINI_MODEL') or '').strip()
     model = re.sub(r'[^a-zA-Z0-9._-]', '', configured_raw) if configured_raw else 'gemini-3.5-flash-lite'
-    if not model:
+    if not model or model.startswith('gemini-2.5-'):
         model = 'gemini-3.5-flash-lite'
     encoded = __import__('base64').b64encode(raw).decode('ascii')
     media_type = 'image' if expected_mime.startswith('image/') else 'video'
@@ -6380,7 +6382,8 @@ async def social_content_generator(
     result['variation'] = variation
     result['media'] = {'filename': Path(filename).name[:160], 'mime_type': expected_mime, 'size_bytes': len(raw)}
     result['generated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
-    return {'ok': True, 'result': result, 'model': model}
+    result['api_used'] = 'Gemini Interactions API'
+    return {'ok': True, 'result': result, 'model': model_used or model, 'api': 'Gemini Interactions API'}
 
 
 
