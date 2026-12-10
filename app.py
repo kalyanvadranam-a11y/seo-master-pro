@@ -3901,6 +3901,7 @@ class CrawlyBacklinkScanRequest(BaseModel):
     api_key: str
     previous_snapshot: list[dict] = []
     competitor_sites: list[str] = []
+    has_previous_snapshot: bool = False
 
 
 def _crawly_get(domain: str, endpoint: str, api_key: str):
@@ -4043,7 +4044,7 @@ def scan_free_crawly_backlinks(request: CrawlyBacklinkScanRequest):
             continue
         previous[source_domain] = link_count
 
-    has_baseline = bool(previous)
+    has_baseline = bool(request.has_previous_snapshot or previous)
     new_domains = sorted(set(current) - set(previous)) if has_baseline else []
     lost_domains = sorted(set(previous) - set(current)) if has_baseline else []
     increased_links = 0
