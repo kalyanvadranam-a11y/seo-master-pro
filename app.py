@@ -5938,15 +5938,18 @@ async def social_content_generator(
         '"youtube_title":"concise searchable video title",'
         '"youtube_description":"YouTube description with a useful opening and CTA",'
         '"linkedin_caption":"professional LinkedIn copy",'
+        '"tiktok_caption":"short-form TikTok caption with a strong opening",'
+        '"threads_post":"conversational Threads post",'
+        '"whatsapp_status":"brief WhatsApp Status line",'
         '"x_post":"short X post within typical post length",'
         '"pinterest_description":"keyword-rich Pinterest description",'
         '"call_to_action":"", "alt_text":"accurate accessibility description",'
         '"seo_keywords":["..."], "seo_tags":["..."],'
         '"hashtags":{"instagram":["#..."],"facebook":["#..."],"youtube":["#..."],'
-        '"linkedin":["#..."],"x":["#..."],"pinterest":["#..."]},'
+        '"linkedin":["#..."],"tiktok":["#..."],"threads":["#..."],"x":["#..."],"pinterest":["#..."]},'
         '"hashtag_note":"short note on why the tags fit the audience/topic"}. '
-        'Keep Instagram to about 10-15 useful hashtags, Facebook 4-8, YouTube 3-5, LinkedIn 3-5, X 1-3, '
-        'and Pinterest 5-10. Avoid unrelated tags, tag stuffing, and duplicating every tag across platforms. '
+        'Keep Instagram to about 10-15 useful hashtags, Facebook 4-8, YouTube 3-5, LinkedIn 3-5, TikTok 4-8, '
+        'Threads 2-5, X 1-3, and Pinterest 5-10. Avoid unrelated tags, tag stuffing, and duplicating every tag across platforms. '
         'Use the target region and language naturally. SEO keywords should be search phrases, while SEO tags should '
         'be short comma-ready topic tags. Hashtags should be platform-appropriate and relevant. Do not claim that a '
         'hashtag is currently trending, viral, or top-ranked unless the input actually proves it. '
@@ -6020,7 +6023,7 @@ async def social_content_generator(
     if not isinstance(hashtags, dict):
         hashtags = {}
     normalized_hashtags = {}
-    for platform in ('instagram', 'facebook', 'youtube', 'linkedin', 'x', 'pinterest'):
+    for platform in ('instagram', 'facebook', 'youtube', 'linkedin', 'tiktok', 'threads', 'x', 'pinterest'):
         values = hashtags.get(platform) or []
         if isinstance(values, str):
             values = re.split(r'[,\s]+', values)
