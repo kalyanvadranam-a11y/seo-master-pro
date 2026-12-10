@@ -206,10 +206,14 @@
   <div class="formrow" style="margin-top:12px">
    <a class="btn secondary" href="https://www.getcrawly.com/api" target="_blank" rel="noopener noreferrer">Get free API key — no credit card</a>
   </div>
-  <div class="hint">Crawly advertises 100 free API requests per day. Paste the generated key below. Your key is sent securely for the scan and is not saved by SEO Master Pro.</div>
+  <div class="hint">Crawly advertises 100 free API requests per day shared across its backlink, authority and spam-score endpoints. Paste the generated key below. Your key is sent securely for the scan and is not saved by SEO Master Pro.</div>
   <div class="formrow"><input id="backlink-crawly-key" class="field grow" type="password" autocomplete="off" placeholder="Crawly free API key"></div>
+  <div class="paneltitle" style="margin-top:14px">Competitors (optional, up to three)</div>
+  <div class="formrow"><textarea id="backlink-crawly-competitors" class="field grow" rows="2" placeholder="competitor1.com&#10;competitor2.com&#10;competitor3.com"></textarea></div>
+  <div class="hint">Compare the referring domains of your website against competitors and find domains linking to them but not yet found linking to you. Each competitor uses one free API request.</div>
   <div class="formrow">
-   <button id="backlink-audit-daily-button" class="btn secondary" onclick="runFreeBacklinkSnapshotTracker()">Scan free backlink snapshot</button>
+   <button id="backlink-audit-daily-button" class="btn secondary" onclick="runFreeBacklinkSnapshotTracker()">Run complete free backlink audit</button>
+   <button class="btn secondary" onclick="exportFreeBacklinkAudit()">Export audit CSV</button>
   </div>
   <div class="hint">The first scan creates a baseline in this browser. Later scans compare the reported link counts and referring domains with the previous scan. This is an observed snapshot difference, not proof that a link was created or removed today; the provider does not supply daily link timestamps. The comparison baseline is stored in this browser only.</div>
   <div class="status" id="backlink-audit-daily-status" aria-live="polite"></div>
@@ -898,6 +902,7 @@ let crawlyBacklinkScanData=null;
 async function runFreeBacklinkSnapshotTracker(){
  const input=document.getElementById('backlink-audit-site');
  const keyInput=document.getElementById('backlink-crawly-key');
+ const competitorsInput=document.getElementById('backlink-crawly-competitors');
  const status=document.getElementById('backlink-audit-daily-status');
  const button=document.getElementById('backlink-audit-daily-button');
  const result=document.getElementById('backlink-audit-daily-results');
@@ -907,19 +912,21 @@ async function runFreeBacklinkSnapshotTracker(){
  let parsed;try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
  if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
  const domain=parsed.hostname.toLowerCase().replace(/^www\./,'');
+ const competitorSites=(competitorsInput.value||'').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
+ if(competitorSites.length>3){status.textContent='Enter up to three competitor domains.';competitorsInput.focus();return;}
  const snapshotKey='seo-master-pro:crawly-backlink-snapshot:v1:'+domain;
  let previousSnapshot=[];
  try{
   const saved=JSON.parse(localStorage.getItem(snapshotKey)||'null');
   if(saved&&saved.domain===domain&&Array.isArray(saved.snapshot))previousSnapshot=saved.snapshot;
  }catch(_){previousSnapshot=[];}
- button.disabled=true;button.textContent='Scanning free backlink index…';
- status.textContent='Fetching the free Crawly backlink snapshot. No DataForSEO request will be made.';
+ button.disabled=true;button.textContent='Running full free backlink audit…';
+ status.textContent='Checking backlink profile, authority signals and competitors. This uses the Crawly free API quota only.';
  result.classList.add('hidden');result.innerHTML='';
  try{
   const response=await fetch('/api/backlinks/crawly/scan',{
    method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({site_url:parsed.toString(),api_key:apiKey,previous_snapshot:previousSnapshot})
+   body:JSON.stringify({site_url:parsed.toString(),api_key:apiKey,previous_snapshot:previousSnapshot,competitor_sites:competitorSites})
   });
   const data=await response.json();
   if(!response.ok)throw new Error(data.detail||'The free backlink scan failed.');
@@ -936,38 +943,57 @@ async function runFreeBacklinkSnapshotTracker(){
   result.innerHTML='<div class="notice">'+esc(error.message||'The free backlink scan failed.')+'</div>';
   result.classList.remove('hidden');
  }finally{
-  button.disabled=false;button.textContent='Scan free backlink snapshot';
+  button.disabled=false;button.textContent='Run complete free backlink audit';
  }
 }
 function renderFreeBacklinkSnapshot(data){
  const result=document.getElementById('backlink-audit-daily-results');
- const fmt=value=>value===null||value===undefined?'Baseline needed':Number(value).toLocaleString();
+ const fmt=value=>value===null||value===undefined||value===''?'—':Number(value).toLocaleString();
+ const score=data.score||{};
+ const authority=data.domain_authority||{};
+ const authorityScore=authority.authority_score??authority.score?.harmonic_score??score.harmonic_score;
+ const spam=data.spam_score||{};
  const metrics=[
-  ['Backlinks reported by Crawly',fmt(data.total_links)],
+  ['Total backlinks reported',fmt(data.total_links)],
   ['Referring domains',fmt(data.referring_domains)],
-  ['New referring domains since previous scan',fmt(data.new_referring_domains_since_previous_scan)],
-  ['Lost referring domains since previous scan',fmt(data.lost_referring_domains_since_previous_scan)],
-  ['Reported link-count increases',fmt(data.increased_links_reported_since_previous_scan)],
-  ['Reported link-count decreases',fmt(data.decreased_links_reported_since_previous_scan)]
+  ['Authority / harmonic score',fmt(authorityScore)],
+  ['Spam score',fmt(spam.spam_score)],
+  ['New referring domains vs previous scan',fmt(data.new_referring_domains_since_previous_scan)],
+  ['Lost referring domains vs previous scan',fmt(data.lost_referring_domains_since_previous_scan)],
+  ['Link-count increases vs previous scan',fmt(data.increased_links_reported_since_previous_scan)],
+  ['Link-count decreases vs previous scan',fmt(data.decreased_links_reported_since_previous_scan)]
  ];
  const cards='<div class="backlink-metrics">'+metrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
- const changed={};
- (data.changes||[]).forEach(x=>{changed[x.source_domain]=x.change;});
+ const changed={};(data.changes||[]).forEach(x=>{changed[x.source_domain]=x.change;});
  const rows=(data.rows||[]).slice(0,100).map((x,i)=>{
-  const change=Object.prototype.hasOwnProperty.call(changed,x.source_domain)?changed[x.source_domain]:null;
-  const changeText=change===null?'—':(change>0?'+'+change:String(change));
-  return '<tr><td>'+(i+1)+'</td><td>'+esc(x.source_domain||'')+'</td><td>'+esc(fmt(x.link_count))+'</td><td>'+esc(changeText)+'</td></tr>';
+  const delta=Object.prototype.hasOwnProperty.call(changed,x.source_domain)?changed[x.source_domain]:null;
+  return '<tr><td>'+(i+1)+'</td><td>'+esc(x.source_domain||'')+'</td><td>'+esc(fmt(x.link_count))+'</td><td>'+esc(x.domain_rating||'—')+'</td><td>'+esc(fmt(x.pagerank_rank))+'</td><td>'+esc(delta===null?'—':(delta>0?'+'+delta:String(delta)))+'</td></tr>';
  }).join('');
- const table='<div class="card" style="margin-top:15px"><div class="paneltitle">Top referring domains in the current snapshot</div><div class="tablewrap"><table style="min-width:620px"><thead><tr><th>#</th><th>Referring domain</th><th>Links reported</th><th>Change vs previous scan</th></tr></thead><tbody>'+
-  (rows||'<tr><td colspan="4" class="empty">Crawly returned no referring-domain rows for this website.</td></tr>')+
-  '</tbody></table></div></div>';
- const note='<div class="backlink-help" style="margin-top:12px"><b>Target:</b> '+esc(data.target||'')+
-  ' · <b>Provider:</b> '+esc(data.provider||'Crawly Free API')+
-  ' · <b>Scanned:</b> '+esc(data.scanned_at_utc||'')+
-  '<br>'+esc(data.note||'')+
-  '<br><b>Billing:</b> Free Crawly API request; no DataForSEO request or charge was made.</div>';
- result.innerHTML=cards+table+note;
+ const table='<div class="card" style="margin-top:15px"><div class="paneltitle">Top referring domains</div><div class="tablewrap"><table style="min-width:780px"><thead><tr><th>#</th><th>Referring domain</th><th>Links</th><th>Domain rating</th><th>PageRank rank</th><th>Change vs previous scan</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="empty">Crawly returned no referring-domain rows for this website.</td></tr>')+'</tbody></table></div></div>';
+ const competitors=(data.competitor_profiles||[]);
+ const competitorRows=competitors.map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(x.domain)+'</td><td>'+esc(fmt(x.total_links))+'</td><td>'+esc(fmt(x.referring_domains))+'</td></tr>').join('');
+ const competitorTable=competitorRows?'<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor backlink comparison</div><div class="tablewrap"><table style="min-width:600px"><thead><tr><th>Website</th><th>Total backlinks</th><th>Referring domains</th></tr></thead><tbody><tr><td><b>'+esc(data.target)+'</b> (your target)</td><td>'+esc(fmt(data.total_links))+'</td><td>'+esc(fmt(data.referring_domains))+'</td></tr>'+competitorRows+'</tbody></table></div></div>':'';
+ const gaps=(data.link_gap||[]);
+ const gapRows=gaps.slice(0,250).map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(x.source_domain)+'</td><td>'+esc(fmt(x.link_count))+'</td><td>'+esc((x.competitors||[]).join(', '))+'</td></tr>').join('');
+ const gapTable=competitors.length?'<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor link gaps — domains linking to competitors but not found linking to your site</div><div class="tablewrap"><table style="min-width:700px"><thead><tr><th>#</th><th>Linking domain</th><th>Links reported</th><th>Competitors linked</th></tr></thead><tbody>'+(gapRows||'<tr><td colspan="4" class="empty">No competitor-only referring domains were returned in this scan.</td></tr>')+'</tbody></table></div></div>':'';
+ const outlinks=(data.outlinks||[]).slice(0,50).map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(x.target_domain)+'</td><td>'+esc(fmt(x.link_count))+'</td></tr>').join('');
+ const outTable=outlinks?'<div class="card" style="margin-top:15px"><div class="paneltitle">Top domains linked from your website</div><div class="tablewrap"><table><thead><tr><th>#</th><th>Destination domain</th><th>Links reported</th></tr></thead><tbody>'+outlinks+'</tbody></table></div></div>':'';
+ const warnings=[...(data.competitor_warnings||[]),...(data.optional_warnings||[])];
+ const note='<div class="backlink-help" style="margin-top:12px"><b>Target:</b> '+esc(data.target||'')+' · <b>Provider:</b> '+esc(data.provider||'Crawly Free API')+' · <b>Scanned:</b> '+esc(data.scanned_at_utc||'')+'<br><b>Spam risk:</b> '+esc(spam.risk||'Not supplied')+'<br>'+esc(data.note||'')+'<br><b>Billing:</b> Free Crawly API. No DataForSEO request or charge was made.</div>'+
+  (warnings.length?'<div class="notice" style="margin-top:10px">'+warnings.map(esc).join('<br>')+'</div>':'');
+ result.innerHTML=cards+table+competitorTable+gapTable+outTable+note;
  result.classList.remove('hidden');
+}
+function exportFreeBacklinkAudit(){
+ if(!crawlyBacklinkScanData){document.getElementById('backlink-audit-daily-status').textContent='Run a free backlink audit before exporting.';return;}
+ const d=crawlyBacklinkScanData;
+ const rows=[['Type','Domain','Links','Domain rating','PageRank rank','Competitors']];
+ (d.rows||[]).forEach(x=>rows.push(['Referring domain',x.source_domain,x.link_count,x.domain_rating,x.pagerank_rank,'']));
+ (d.link_gap||[]).forEach(x=>rows.push(['Competitor link gap',x.source_domain,x.link_count,'','',(x.competitors||[]).join('; ')]));
+ (d.outlinks||[]).forEach(x=>rows.push(['Outgoing domain',x.target_domain,x.link_count,'','','']));
+ (d.competitor_profiles||[]).forEach(x=>rows.push(['Competitor summary',x.domain,x.total_links,'','',x.referring_domains+' referring domains']));
+ const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ download(csv,'free-backlink-audit-'+(d.target||'website')+'.csv','text/csv;charset=utf-8;');
 }
 function exportBacklinkExplorer(kind){
  if(!backlinkExplorerData)return;
