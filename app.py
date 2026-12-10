@@ -418,7 +418,7 @@ def _onpage_sitemap_discovery(start_url, root_host):
     """Read robots.txt and a bounded number of sitemap files for same-host URLs."""
     parsed = urlparse(start_url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
-    robots = _safe_read_url(urljoin(origin + '/', 'robots.txt'), max_bytes=250000, accept='text/plain,*/*')
+    robots = _safe_read_url(urljoin(origin + '/', 'robots.txt'), max_bytes=250000, accept='text/plain,*/*', timeout=5)
     sitemap_queue = []
     if robots.get('status') == 200:
         for line in robots.get('body', '').splitlines():
@@ -436,14 +436,14 @@ def _onpage_sitemap_discovery(start_url, root_host):
     sitemap_seen = set()
     checked = []
     # Sitemap indexes can reference other sitemap files. Bound recursion and bytes.
-    while sitemap_queue and len(checked) < 12 and len(page_urls) < 20000:
+    while sitemap_queue and len(checked) < 6 and len(page_urls) < 10000:
         sitemap_url = sitemap_queue.pop(0)
         if sitemap_url in sitemap_seen:
             continue
         sitemap_seen.add(sitemap_url)
         item = _safe_read_url(
             sitemap_url, max_bytes=2000000,
-            accept='application/xml,text/xml,text/plain,*/*', timeout=10
+            accept='application/xml,text/xml,text/plain,*/*', timeout=5
         )
         checked.append({
             'url': sitemap_url,
@@ -479,7 +479,7 @@ def _onpage_sitemap_discovery(start_url, root_host):
 
 def _onpage_fetch_one(url):
     try:
-        report = fetch(url, include_sitewide=False)
+        report = fetch(url, include_sitewide=False, timeout=8)
         return {'ok': True, 'url': report.get('url') or url, 'report': report}
     except Exception as exc:
         message = str(exc) if isinstance(exc, ValueError) else (
@@ -1072,7 +1072,7 @@ _ONPAGE_WRITER_PER_IP_PER_HOUR = 6
 
 
 @app.get('/api/onpage-seo-writer')
-def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, country: str = 'in', language: str = 'en'):
+def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 20, country: str = 'in', language: str = 'en'):
     """Discover same-host pages and create editable on-page SEO drafts for each."""
     if max_pages < 1 or max_pages > 100:
         raise HTTPException(400, 'Choose a page limit from 1 to 100.')
@@ -1120,7 +1120,7 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
     failed_pages = []
     fetched_urls = set()
     max_discovered = 5000
-    workers = 6
+    workers = 4
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         while queued and len(pages) + len(failed_pages) < max_pages:
             batch_size = min(workers, max_pages - len(pages) - len(failed_pages))
@@ -1202,7 +1202,7 @@ def onpage_seo_writer(url: str, request: FastAPIRequest, max_pages: int = 50, co
         recommended['h1_rewritten'] = h1_result['rewritten']
         return page
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as keyword_pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as keyword_pool:
         pages = list(keyword_pool.map(enrich_page_keywords, pages))
 
     # Suggest contextual links to other analyzed pages with overlapping page-topic terms.
@@ -1406,7 +1406,7 @@ def _calculate_audit_score(checks):
     return score, earned, available, len(applicable)
 
 
-def fetch(url, include_sitewide=True):
+def fetch(url, include_sitewide=True, timeout=15):
     url = (url or '').strip()
     if not url:
         raise ValueError('Enter a website URL.')
@@ -1422,7 +1422,7 @@ def fetch(url, include_sitewide=True):
         'Accept': 'text/html,application/xhtml+xml'
     })
     try:
-        response = SAFE_OPENER.open(req, timeout=15)
+        response = SAFE_OPENER.open(req, timeout=timeout)
     except HTTPError as exc:
         response = exc
     with response:
