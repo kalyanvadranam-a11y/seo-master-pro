@@ -6157,3 +6157,305 @@ async def social_content_generator(
     result['media'] = {'filename': Path(filename).name[:160], 'mime_type': expected_mime, 'size_bytes': len(raw)}
     result['generated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
     return {'ok': True, 'result': result, 'model': model}
+
+
+
+# --- Domain-level competitor intelligence ----------------------------------
+_DOMAIN_INTELLIGENCE_CALLS = []
+_DOMAIN_INTELLIGENCE_PER_IP_PER_HOUR = 3
+
+
+def _domain_intelligence_normalize(value):
+    raw = str(value or '').strip()
+    if not raw or len(raw) > 2048:
+        raise ValueError('Enter a valid public website domain or URL.')
+    candidate = raw if re.match(r'^https?://', raw, flags=re.I) else 'https://' + raw
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError('Enter a valid public HTTP or HTTPS website URL: ' + raw)
+    if parsed.port and parsed.port not in (80, 443):
+        raise ValueError('Only standard HTTP/HTTPS ports are supported: ' + raw)
+    validate_public_host(parsed.hostname)
+    origin = parsed._replace(path='/', params='', query='', fragment='').geturl()
+    root_host = parsed.hostname.lower().removeprefix('www.')
+    return origin, root_host
+
+
+def _domain_intelligence_topic_phrases(page):
+    """Collect explicit title/H1/H2/H3 topics, not estimated ranking keywords."""
+    stop = {
+        'the', 'and', 'for', 'with', 'from', 'this', 'that', 'your', 'our', 'about',
+        'how', 'what', 'why', 'when', 'where', 'who', 'are', 'was', 'were', 'will',
+        'you', 'all', 'new', 'best', 'more', 'home', 'page', 'now', 'here', 'into',
+        'over', 'under', 'than', 'then', 'their', 'they', 'them', 'have', 'has',
+        'get', 'can', 'not', 'its', 'our', 'us', 'by', 'on', 'in', 'to', 'of', 'a',
+        'an', 'is', 'be', 'at', 'as', 'or', 'we', 'it', 's', 're', 'll'
+    }
+    phrases = []
+    fields = [('title', page.get('title') or '')]
+    fields += [('H1', value) for value in (page.get('h1') or [])]
+    fields += [('H2', value) for value in (page.get('h2') or [])]
+    fields += [('H3', value) for value in (page.get('h3') or [])]
+    seen = set()
+    for level, raw in fields:
+        value = re.sub(r'\s+', ' ', re.sub(r'[^\w\s-]', ' ', str(raw or '').lower(), flags=re.UNICODE)).strip()
+        words = [word for word in value.split() if word not in stop and len(word) > 1]
+        if len(words) < 2 or len(words) > 12:
+            continue
+        phrase = ' '.join(words)
+        if len(phrase) < 8 or phrase in seen:
+            continue
+        seen.add(phrase)
+        phrases.append({'phrase': phrase, 'level': level, 'source_text': str(raw).strip()[:180]})
+    return phrases
+
+
+def _domain_intelligence_crawl_site(domain_url, root_host, max_pages):
+    sitemap_pages, sitemap_checks, robots_status = _onpage_sitemap_discovery(domain_url, root_host)
+    queue = []
+    sources = {}
+    seen = set()
+    for url, source in [(domain_url, 'Home page')] + [(item, 'XML sitemap') for item in sitemap_pages]:
+        scoped = _onpage_scoped_url(url, root_host)
+        if scoped and scoped not in seen:
+            seen.add(scoped)
+            queue.append(scoped)
+            sources[scoped] = source
+
+    pages = []
+    failures = []
+    fetched = set()
+    # Crawl a conservative number of public HTML pages per host.
+    workers = 3
+    while queue and len(pages) + len(failures) < max_pages:
+        batch_size = min(workers, max_pages - len(pages) - len(failures))
+        batch = queue[:batch_size]
+        del queue[:batch_size]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_onpage_fetch_one, batch))
+        for requested_url, item in zip(batch, results):
+            if not item.get('ok'):
+                failures.append({'url': item.get('url') or requested_url, 'error': item.get('error') or 'Could not fetch page'})
+                continue
+            final_url = item.get('url') or requested_url
+            if final_url in fetched:
+                continue
+            fetched.add(final_url)
+            report = item.get('report') or {}
+            page = {
+                'url': final_url,
+                'source': sources.get(requested_url, 'Internal link'),
+                'status': report.get('status'),
+                'score': report.get('score'),
+                'title': report.get('title') or '',
+                'description': report.get('description') or '',
+                'h1': report.get('h1') or [],
+                'h2': report.get('h2') or [],
+                'h3': report.get('h3') or [],
+                'word_count': int(report.get('word_count') or 0),
+                'images': int(report.get('images') or 0),
+                'images_missing_alt': int(report.get('images_missing_alt') or 0),
+                'internal_links': int(report.get('internal_links') or 0),
+                'external_links': int(report.get('external_links') or 0),
+                'schema_types': report.get('schema_types') or [],
+                'noindex': bool(report.get('noindex')),
+                'canonical': report.get('canonical') or ''
+            }
+            pages.append(page)
+            for linked in report.get('internal_urls') or []:
+                scoped = _onpage_scoped_url(linked, root_host)
+                if scoped and _onpage_is_html_candidate(scoped) and scoped not in seen and len(seen) < 5000:
+                    seen.add(scoped)
+                    queue.append(scoped)
+                    sources[scoped] = 'Internal link'
+
+    titles = Counter(page['title'].strip().casefold() for page in pages if page['title'].strip())
+    descriptions = Counter(page['description'].strip().casefold() for page in pages if page['description'].strip())
+    scores = [float(page['score']) for page in pages if isinstance(page.get('score'), (int, float))]
+    schema_counter = Counter(
+        str(kind) for page in pages for kind in (page.get('schema_types') or [])
+        if str(kind).strip()
+    )
+    summary = {
+        'pages_scanned': len(pages),
+        'pages_discovered_in_sitemap': len(sitemap_pages),
+        'pages_failed': len(failures),
+        'average_audit_score': round(sum(scores) / len(scores), 1) if scores else None,
+        'pages_missing_title': sum(not page['title'].strip() for page in pages),
+        'pages_missing_meta_description': sum(not page['description'].strip() for page in pages),
+        'pages_missing_h1': sum(not page['h1'] for page in pages),
+        'pages_with_multiple_h1': sum(len(page['h1']) > 1 for page in pages),
+        'duplicate_title_groups': sum(count > 1 for count in titles.values()),
+        'duplicate_title_excess_pages': sum(count - 1 for count in titles.values() if count > 1),
+        'duplicate_description_groups': sum(count > 1 for count in descriptions.values()),
+        'pages_noindex': sum(page['noindex'] for page in pages),
+        'images_missing_alt': sum(page['images_missing_alt'] for page in pages),
+        'pages_with_schema': sum(bool(page['schema_types']) for page in pages),
+        'total_words': sum(page['word_count'] for page in pages),
+        'internal_links_observed': sum(page['internal_links'] for page in pages),
+        'external_links_observed': sum(page['external_links'] for page in pages),
+        'schema_types': [{'type': key, 'pages': value} for key, value in schema_counter.most_common(12)]
+    }
+    top_pages = sorted(
+        pages,
+        key=lambda item: (item['word_count'], len(item['h2']), item['internal_links']),
+        reverse=True
+    )[:8]
+    return {
+        'domain': root_host,
+        'url': domain_url,
+        'summary': summary,
+        'pages': pages,
+        'top_pages': top_pages,
+        'failures': failures[:20],
+        'robots_txt_status': robots_status,
+        'sitemaps_checked': sitemap_checks[:12],
+        'coverage_note': (
+            'This is a bounded sample discovered from the public XML sitemap and internal HTML links. '
+            'The scan stops at the selected page limit; it is not a full index of the domain.'
+        )
+    }
+
+
+@app.get('/api/domain-intelligence')
+def domain_intelligence(url: str, competitors: str, request: FastAPIRequest, max_pages: int = 15):
+    """Compare public crawlable pages across the user's domain and competitor domains."""
+    if max_pages not in (10, 15, 20, 25):
+        raise HTTPException(400, 'Choose 10, 15, 20 or 25 pages per website.')
+    raw_competitors = [item.strip() for item in re.split(r'[,;\n]+', str(competitors or '')) if item.strip()]
+    if not raw_competitors:
+        raise HTTPException(400, 'Enter at least one competitor domain.')
+    if len(raw_competitors) > 3:
+        raise HTTPException(400, 'Compare your website with up to three competitor domains at a time.')
+
+    try:
+        own_url, own_domain = _domain_intelligence_normalize(url)
+    except ValueError as exc:
+        raise HTTPException(400, 'Your website: ' + str(exc))
+    normalized_competitors = []
+    domains_seen = {own_domain}
+    for raw in raw_competitors:
+        try:
+            peer_url, peer_domain = _domain_intelligence_normalize(raw)
+        except ValueError as exc:
+            raise HTTPException(400, 'Competitor website: ' + str(exc))
+        if peer_domain in domains_seen:
+            continue
+        domains_seen.add(peer_domain)
+        normalized_competitors.append((peer_url, peer_domain))
+    if not normalized_competitors:
+        raise HTTPException(400, 'Enter a competitor domain that is different from your website.')
+    if len(normalized_competitors) > 3:
+        raise HTTPException(400, 'Compare up to three competitor domains.')
+
+    now = datetime.now(timezone.utc).timestamp()
+    ip = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+    if not ip and request.client:
+        ip = request.client.host
+    ip = ip or 'unknown'
+    global _DOMAIN_INTELLIGENCE_CALLS
+    _DOMAIN_INTELLIGENCE_CALLS = [
+        item for item in _DOMAIN_INTELLIGENCE_CALLS if item['ts'] > now - 3600
+    ]
+    if sum(1 for item in _DOMAIN_INTELLIGENCE_CALLS if item['ip'] == ip) >= _DOMAIN_INTELLIGENCE_PER_IP_PER_HOUR:
+        raise HTTPException(429, 'This connection has used its 3 domain comparisons for the last 60 minutes. Please retry later.')
+    _DOMAIN_INTELLIGENCE_CALLS.append({'ip': ip, 'ts': now})
+
+    targets = [(own_url, own_domain)] + normalized_competitors
+    def crawl_target(item):
+        return _domain_intelligence_crawl_site(item[0], item[1], max_pages)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        site_reports = list(pool.map(crawl_target, targets))
+    if not site_reports[0].get('pages'):
+        details = site_reports[0].get('failures') or []
+        raise HTTPException(502, 'No public HTML pages could be analyzed on your website. The host may block automated crawlers or serve JavaScript-only pages. ' + json.dumps(details[:3], ensure_ascii=False))
+
+    own = site_reports[0]
+    own_topics = set()
+    for page in own['pages']:
+        own_topics.update(item['phrase'] for item in _domain_intelligence_topic_phrases(page))
+    topic_evidence = {}
+    for site in site_reports[1:]:
+        for page in site['pages']:
+            for item in _domain_intelligence_topic_phrases(page):
+                phrase = item['phrase']
+                if phrase in own_topics:
+                    continue
+                row = topic_evidence.setdefault(phrase, {
+                    'topic': phrase,
+                    'competitor_domains': set(),
+                    'competitor_pages': [],
+                    'evidence_levels': set()
+                })
+                row['competitor_domains'].add(site['domain'])
+                row['evidence_levels'].add(item['level'])
+                if len(row['competitor_pages']) < 4:
+                    row['competitor_pages'].append({
+                        'domain': site['domain'],
+                        'url': page['url'],
+                        'title': page['title'],
+                        'evidence': item['level'] + ': ' + item['source_text']
+                    })
+    topic_gaps = []
+    for row in topic_evidence.values():
+        topic_gaps.append({
+            'topic': row['topic'],
+            'competitor_domains': sorted(row['competitor_domains']),
+            'competitor_domain_count': len(row['competitor_domains']),
+            'evidence_levels': sorted(row['evidence_levels']),
+            'examples': row['competitor_pages']
+        })
+    topic_gaps.sort(key=lambda item: (
+        -item['competitor_domain_count'],
+        -len(item['topic'].split()),
+        item['topic']
+    ))
+
+    own_summary = own['summary']
+    recommendations = []
+    if own_summary['pages_missing_title']:
+        recommendations.append(str(own_summary['pages_missing_title']) + ' analyzed page(s) are missing title tags. Write a unique, descriptive title for each important page.')
+    if own_summary['pages_missing_meta_description']:
+        recommendations.append(str(own_summary['pages_missing_meta_description']) + ' analyzed page(s) are missing meta descriptions. Add unique summaries that match each page.')
+    if own_summary['pages_missing_h1']:
+        recommendations.append(str(own_summary['pages_missing_h1']) + ' analyzed page(s) have no H1 heading. Add one clear main heading where it helps users understand the page.')
+    if own_summary['duplicate_title_groups']:
+        recommendations.append(str(own_summary['duplicate_title_groups']) + ' duplicate title group(s) were found. Make important pages distinct so their topics are clear.')
+    if own_summary['duplicate_description_groups']:
+        recommendations.append(str(own_summary['duplicate_description_groups']) + ' duplicate meta-description group(s) were found. Review and differentiate those page summaries.')
+    if own_summary['images_missing_alt']:
+        recommendations.append(str(own_summary['images_missing_alt']) + ' image(s) in analyzed pages lack alt text. Add accurate alt text to meaningful images.')
+    if own_summary['pages_noindex']:
+        recommendations.append(str(own_summary['pages_noindex']) + ' analyzed page(s) expose a noindex directive. Confirm that those pages are intentionally excluded.')
+    if topic_gaps:
+        recommendations.append('Review the competitor topic-gap list and create useful pages or add missing sections only where they answer real visitor questions.')
+    if not recommendations:
+        recommendations.append('No obvious metadata or heading gaps were found in the sampled pages. Review competitor topic differences and check Search Console for query-level opportunities.')
+
+    return {
+        'ok': True,
+        'max_pages_per_site': max_pages,
+        'sites': site_reports,
+        'summary': {
+            'sites_analyzed': sum(bool(site.get('pages')) for site in site_reports),
+            'own_domain': own_domain,
+            'competitors_analyzed': sum(bool(site.get('pages')) for site in site_reports[1:]),
+            'own_pages_scanned': own_summary['pages_scanned'],
+            'competitor_pages_scanned': sum(site['summary']['pages_scanned'] for site in site_reports[1:]),
+            'topic_gaps_found': len(topic_gaps)
+        },
+        'topic_gaps': topic_gaps[:50],
+        'recommendations': recommendations,
+        'methodology': (
+            'The comparison samples public HTML pages discovered from robots.txt/sitemaps and same-host internal links. '
+            'Topic gaps are exact title/heading phrases present in sampled competitor pages but not in the sampled pages of your site. '
+            'They are content research leads, not proof that a competitor ranks for a keyword.'
+        ),
+        'limitations': [
+            'No competitor private analytics, paid keyword databases, proprietary backlink indexes, or private search rankings are accessed.',
+            'Traffic, search volume, keyword difficulty, and backlink authority are not estimated or fabricated.',
+            'JavaScript-rendered content may not appear in the server-returned HTML. A page limit means the report is a sample, not a full domain index.',
+            'The internal audit score is a diagnostic only, not a Google ranking score.'
+        ]
+    }
