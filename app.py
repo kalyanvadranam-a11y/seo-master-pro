@@ -4870,6 +4870,106 @@ _FREE_BACKLINK_SITES = [
         "how_to": "Create a genuine founder/startup profile and complete company, product and website details.",
         "link_note": "Relevant to actual startups; not a generic article directory.",
         "tags": ["startup", "technology", "software", "company", "business", "saas"]
+    },
+    {
+        "name": "NextInHR",
+        "url": "https://nextinhr.com/write-for-us",
+        "category": "guest",
+        "access": "Editorial pitch; fee not stated — confirm with publisher",
+        "best_for": "HR, recruitment, talent acquisition, career growth and workplace insights",
+        "how_to": "Pitch an original, practical article of 800–1,500 words. The publisher asks for a Google Doc or Word file and reviews submissions.",
+        "link_note": "The guidelines mention an author bio with a LinkedIn or website link; placement and link attributes are subject to editorial approval.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "article", "professional"]
+    },
+    {
+        "name": "HR Cloud",
+        "url": "https://www.hrcloud.com/blog/hrcloud-blog-guidelines",
+        "category": "guest",
+        "access": "Editorial pitch; fee not stated — confirm with publisher",
+        "best_for": "Recruiting, onboarding, employee engagement and HR technology",
+        "how_to": "Pitch an original, exclusive article of about 1,200–1,500 words with practical examples and supporting research.",
+        "link_note": "Its guidelines restrict external links to the author bio and require approval before writing; do not expect an in-body link.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "technology", "article"]
+    },
+    {
+        "name": "Xobin",
+        "url": "https://xobin.com/write-for-us/",
+        "category": "guest",
+        "access": "Guest-post / backlink request page; fee not stated — confirm",
+        "best_for": "Recruitment, candidate assessment, talent operations, L&D and hiring technology",
+        "how_to": "Use the guest-post or backlink request route and pitch a useful article for HR leaders, recruiters or talent teams.",
+        "link_note": "The site has a dedicated backlink request route; acceptance, pricing and link attributes must be confirmed directly.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "technology", "article"]
+    },
+    {
+        "name": "SmallHRTools",
+        "url": "https://smallhrtools.com/write-for-us/",
+        "category": "guest",
+        "access": "Editorial pitch; fee not stated — confirm with publisher",
+        "best_for": "Hiring processes, onboarding, payroll, people management and HR reporting",
+        "how_to": "Email a topic and short outline. The publisher asks for original, sourced articles of 1,200–2,500 words with a worked example.",
+        "link_note": "Link placement is not specified in the public guidelines; ask the editor before preparing the full article.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "business", "article"]
+    },
+    {
+        "name": "Job Application Review",
+        "url": "https://jobapplicationreview.com/contribute/",
+        "category": "guest",
+        "access": "Contributor pitch by email; fee not stated — confirm",
+        "best_for": "Job applications, CVs, cover letters, interviews, career development and recruitment",
+        "how_to": "Email a substantiated article idea that fits its career and job-application topics and follow the contributor instructions.",
+        "link_note": "The contributor page says writers can promote their blog or website; link placement and editorial acceptance are not guaranteed.",
+        "tags": ["jobs", "career", "employment", "recruitment", "resume", "interview", "education", "article"]
+    },
+    {
+        "name": "TIGI HR",
+        "url": "https://tigihr.com/blog/write-for-us",
+        "category": "guest",
+        "access": "Free guest article submission according to published guidelines",
+        "best_for": "HR, recruitment, staffing, employee engagement and career development",
+        "how_to": "Submit an original article of at least 1,000 words with a short author bio, LinkedIn or website link, and a Word or Google document.",
+        "link_note": "Its guidelines permit relevant external links subject to its stated authority and editorial conditions; verify eligibility before drafting.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "article"]
+    },
+    {
+        "name": "Wisdom Jobs Blog",
+        "url": "https://blog.wisdomjobs.com/write-for-us/",
+        "category": "guest",
+        "access": "Contributor pitch; fee not stated — confirm with publisher",
+        "best_for": "Job search, career development, recruitment, interview and workplace advice",
+        "how_to": "Pitch an original article of at least 800 words by email, with a short outline and links to previous writing.",
+        "link_note": "Its guidelines allow one or two relevant links; the publisher decides whether to accept and publish them.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "resume", "interview", "article"]
+    },
+    {
+        "name": "InCruiter",
+        "url": "https://incruiter.com/write-for-us",
+        "category": "guest",
+        "access": "Editorial pitch; fee not stated — confirm with publisher",
+        "best_for": "Recruitment, hiring strategy, interview technology and talent acquisition",
+        "how_to": "Submit an original, non-promotional article proposal with practical value for recruiters and hiring teams.",
+        "link_note": "Its guidelines say external links should be relevant and come from blog pages; all links remain subject to editorial approval.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "technology", "article"]
+    },
+    {
+        "name": "HRTechTrend",
+        "url": "https://hrtechtrend.com/write-for-us-human-resource-techology-talent-management-workforce-submit-guest-blog-articles/",
+        "category": "guest",
+        "access": "Editorial submission; fee not stated — confirm with publisher",
+        "best_for": "HR technology, talent acquisition, workforce analytics and employee engagement",
+        "how_to": "Submit an original article of more than 800 words in HTML or Word format, with supporting data and author website details.",
+        "link_note": "Its contributor page asks for linkbacks, but placement and link attributes remain subject to editorial review.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "technology", "article"]
+    },
+    {
+        "name": "Lilach Bullock — HR Guest Posts",
+        "url": "https://www.lilachbullock.com/write-for-us-human-resources/",
+        "category": "guest",
+        "access": "Editorial pitch; check current contribution terms",
+        "best_for": "HR, hiring, workforce management and people-focused business advice",
+        "how_to": "Pitch a practical, detailed HR article with a clear benefit for business owners and operators.",
+        "link_note": "The guidelines describe an author-bio link and a relevant contextual link where appropriate; editorial approval applies.",
+        "tags": ["jobs", "career", "employment", "hiring", "recruitment", "hr", "business", "article"]
     }
 ]
 
@@ -5165,7 +5265,7 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
         source_category = str(source.get("category") or "")
         if category != "all":
             if category == "guest":
-                if source_category != "article":
+                if source_category not in {"article", "guest"}:
                     continue
             elif source_category != category:
                 continue
