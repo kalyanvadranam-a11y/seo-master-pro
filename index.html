@@ -914,30 +914,61 @@ async function runFreeBacklinkSnapshotTracker(){
  const domain=parsed.hostname.toLowerCase().replace(/^www\./,'');
  const competitorSites=(competitorsInput.value||'').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
  if(competitorSites.length>3){status.textContent='Enter up to three competitor domains.';competitorsInput.focus();return;}
+ const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const dateMap=Object.fromEntries(dateParts.map(x=>[x.type,x.value]));
+ const today=dateMap.year+'-'+dateMap.month+'-'+dateMap.day;
  const snapshotKey='seo-master-pro:crawly-backlink-snapshot:v1:'+domain;
- let previousSnapshot=[];
+ let savedState=null,previousSnapshot=[],hasTodayBaseline=false,baselineAt='';
  try{
-  const saved=JSON.parse(localStorage.getItem(snapshotKey)||'null');
-  if(saved&&saved.domain===domain&&Array.isArray(saved.snapshot))previousSnapshot=saved.snapshot;
- }catch(_){previousSnapshot=[];}
- button.disabled=true;button.textContent='Running full free backlink audit…';
- status.textContent='Checking backlink profile, authority signals and competitors. This uses the Crawly free API quota only.';
+  savedState=JSON.parse(localStorage.getItem(snapshotKey)||'null');
+  if(savedState&&savedState.domain===domain&&savedState.daily_date===today&&savedState.daily_baseline_saved===true&&Array.isArray(savedState.daily_baseline_snapshot)){
+   previousSnapshot=savedState.daily_baseline_snapshot;
+   hasTodayBaseline=true;
+   baselineAt=savedState.daily_baseline_at||'';
+  }
+ }catch(_){savedState=null;}
+ button.disabled=true;button.textContent='Scanning today’s backlink snapshot…';
+ status.textContent=hasTodayBaseline
+  ? 'Comparing the latest backlink index with today’s first scan (India time)…'
+  : 'Creating today’s first backlink baseline (India time)…';
  result.classList.add('hidden');result.innerHTML='';
  try{
   const response=await fetch('/api/backlinks/crawly/scan',{
    method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({site_url:parsed.toString(),api_key:apiKey,previous_snapshot:previousSnapshot,competitor_sites:competitorSites})
+   body:JSON.stringify({
+    site_url:parsed.toString(),
+    api_key:apiKey,
+    previous_snapshot:previousSnapshot,
+    has_previous_snapshot:hasTodayBaseline,
+    competitor_sites:competitorSites
+   })
   });
   const data=await response.json();
   if(!response.ok)throw new Error(data.detail||'The free backlink scan failed.');
   crawlyBacklinkScanData=data;
+  if(!hasTodayBaseline){
+   previousSnapshot=data.snapshot||[];
+   baselineAt=data.scanned_at_utc||new Date().toISOString();
+  }
+  data.today_date=today;
+  data.today_baseline_at=baselineAt;
+  data.today_observed_changes_available=hasTodayBaseline;
   let storageWarning='';
-  try{localStorage.setItem(snapshotKey,JSON.stringify({domain:domain,saved_at:data.scanned_at_utc,snapshot:data.snapshot||[]}));}
-  catch(_){storageWarning=' Browser storage could not save this baseline, so later scans may not be comparable.';}
+  try{
+   localStorage.setItem(snapshotKey,JSON.stringify({
+    domain:domain,
+    daily_date:today,
+    daily_baseline_saved:true,
+    daily_baseline_at:baselineAt,
+    daily_baseline_snapshot:previousSnapshot,
+    latest_snapshot:data.snapshot||[],
+    last_scanned_at:data.scanned_at_utc||new Date().toISOString()
+   }));
+  }catch(_){storageWarning=' Browser storage could not save today’s baseline, so daily comparison may not persist.';}
   renderFreeBacklinkSnapshot(data);
-  status.textContent=(data.is_baseline
-   ? 'First scan complete. Baseline saved in this browser. Scan again later to compare changes.'
-   : 'Free scan complete. Counts are compared with your previous saved scan.')+storageWarning;
+  status.textContent=(hasTodayBaseline
+   ? 'Today’s observed changes have been calculated from your first scan today.'
+   : 'Today’s baseline is saved. Scan again later today to see newly observed changes.')+storageWarning;
  }catch(error){
   status.textContent=error.message||'The free backlink scan failed.';
   result.innerHTML='<div class="notice">'+esc(error.message||'The free backlink scan failed.')+'</div>';
@@ -949,27 +980,31 @@ async function runFreeBacklinkSnapshotTracker(){
 function renderFreeBacklinkSnapshot(data){
  const result=document.getElementById('backlink-audit-daily-results');
  const fmt=value=>value===null||value===undefined||value===''?'—':Number(value).toLocaleString();
+ const todayFmt=value=>data.today_observed_changes_available?fmt(value):'Scan again later today';
  const score=data.score||{};
  const authority=data.domain_authority||{};
  const authorityScore=authority.authority_score??authority.score?.harmonic_score??score.harmonic_score;
  const spam=data.spam_score||{};
- const metrics=[
-  ['Total backlinks reported',fmt(data.total_links)],
-  ['Referring domains',fmt(data.referring_domains)],
-  ['Authority / harmonic score',fmt(authorityScore)],
-  ['Spam score',fmt(spam.spam_score)],
-  ['New referring domains vs previous scan',fmt(data.new_referring_domains_since_previous_scan)],
-  ['Lost referring domains vs previous scan',fmt(data.lost_referring_domains_since_previous_scan)],
-  ['Link-count increases vs previous scan',fmt(data.increased_links_reported_since_previous_scan)],
-  ['Link-count decreases vs previous scan',fmt(data.decreased_links_reported_since_previous_scan)]
+ const todayMetrics=[
+  ['New referring domains observed today',todayFmt(data.new_referring_domains_since_previous_scan)],
+  ['Lost referring domains observed today',todayFmt(data.lost_referring_domains_since_previous_scan)],
+  ['Increase in reported link counts today',todayFmt(data.increased_links_reported_since_previous_scan)],
+  ['Decrease in reported link counts today',todayFmt(data.decreased_links_reported_since_previous_scan)]
  ];
- const cards='<div class="backlink-metrics">'+metrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const todayCards='<div class="card" style="margin-top:14px"><div class="paneltitle">Today’s backlink changes — '+esc(data.today_date||'India time')+'</div><div class="sub">'+(data.today_observed_changes_available?'Compared with the first successful scan today.':'This is the first scan today, so it creates the baseline. Run another scan later today to calculate changes.')+'</div><div class="backlink-metrics" style="margin-top:12px">'+todayMetrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div><div class="hint">These are changes observed between two provider snapshots, not proof that a publisher created or removed links at that exact time. The index may not refresh every day.</div></div>';
+ const currentMetrics=[
+  ['Total backlinks currently reported',fmt(data.total_links)],
+  ['Current referring domains',fmt(data.referring_domains)],
+  ['Authority / harmonic score',fmt(authorityScore)],
+  ['Spam score',fmt(spam.spam_score)]
+ ];
+ const currentCards='<div class="backlink-metrics" style="margin-top:14px">'+currentMetrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
  const changed={};(data.changes||[]).forEach(x=>{changed[x.source_domain]=x.change;});
  const rows=(data.rows||[]).slice(0,100).map((x,i)=>{
   const delta=Object.prototype.hasOwnProperty.call(changed,x.source_domain)?changed[x.source_domain]:null;
   return '<tr><td>'+(i+1)+'</td><td>'+esc(x.source_domain||'')+'</td><td>'+esc(fmt(x.link_count))+'</td><td>'+esc(x.domain_rating||'—')+'</td><td>'+esc(fmt(x.pagerank_rank))+'</td><td>'+esc(delta===null?'—':(delta>0?'+'+delta:String(delta)))+'</td></tr>';
  }).join('');
- const table='<div class="card" style="margin-top:15px"><div class="paneltitle">Top referring domains</div><div class="tablewrap"><table style="min-width:780px"><thead><tr><th>#</th><th>Referring domain</th><th>Links</th><th>Domain rating</th><th>PageRank rank</th><th>Change vs previous scan</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="empty">Crawly returned no referring-domain rows for this website.</td></tr>')+'</tbody></table></div></div>';
+ const table='<div class="card" style="margin-top:15px"><div class="paneltitle">Top referring domains</div><div class="tablewrap"><table style="min-width:780px"><thead><tr><th>#</th><th>Referring domain</th><th>Links</th><th>Domain rating</th><th>PageRank rank</th><th>Change vs today’s first scan</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="empty">Crawly returned no referring-domain rows for this website.</td></tr>')+'</tbody></table></div></div>';
  const competitors=(data.competitor_profiles||[]);
  const competitorRows=competitors.map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(x.domain)+'</td><td>'+esc(fmt(x.total_links))+'</td><td>'+esc(fmt(x.referring_domains))+'</td></tr>').join('');
  const competitorTable=competitorRows?'<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor backlink comparison</div><div class="tablewrap"><table style="min-width:600px"><thead><tr><th>Website</th><th>Total backlinks</th><th>Referring domains</th></tr></thead><tbody><tr><td><b>'+esc(data.target)+'</b> (your target)</td><td>'+esc(fmt(data.total_links))+'</td><td>'+esc(fmt(data.referring_domains))+'</td></tr>'+competitorRows+'</tbody></table></div></div>':'';
@@ -979,9 +1014,9 @@ function renderFreeBacklinkSnapshot(data){
  const outlinks=(data.outlinks||[]).slice(0,50).map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(x.target_domain)+'</td><td>'+esc(fmt(x.link_count))+'</td></tr>').join('');
  const outTable=outlinks?'<div class="card" style="margin-top:15px"><div class="paneltitle">Top domains linked from your website</div><div class="tablewrap"><table><thead><tr><th>#</th><th>Destination domain</th><th>Links reported</th></tr></thead><tbody>'+outlinks+'</tbody></table></div></div>':'';
  const warnings=[...(data.competitor_warnings||[]),...(data.optional_warnings||[])];
- const note='<div class="backlink-help" style="margin-top:12px"><b>Target:</b> '+esc(data.target||'')+' · <b>Provider:</b> '+esc(data.provider||'Crawly Free API')+' · <b>Scanned:</b> '+esc(data.scanned_at_utc||'')+'<br><b>Spam risk:</b> '+esc(spam.risk||'Not supplied')+'<br>'+esc(data.note||'')+'<br><b>Billing:</b> Free Crawly API. No DataForSEO request or charge was made.</div>'+
+ const note='<div class="backlink-help" style="margin-top:12px"><b>Target:</b> '+esc(data.target||'')+' · <b>Provider:</b> '+esc(data.provider||'Crawly Free API')+' · <b>Scanned:</b> '+esc(data.scanned_at_utc||'')+'<br><b>Today’s baseline time:</b> '+esc(data.today_baseline_at||'')+'<br><b>Spam risk:</b> '+esc(spam.risk||'Not supplied')+'<br>'+esc(data.note||'')+'<br><b>Billing:</b> Free Crawly API. No DataForSEO request or charge was made.</div>'+
   (warnings.length?'<div class="notice" style="margin-top:10px">'+warnings.map(esc).join('<br>')+'</div>':'');
- result.innerHTML=cards+table+competitorTable+gapTable+outTable+note;
+ result.innerHTML=todayCards+currentCards+table+competitorTable+gapTable+outTable+note;
  result.classList.remove('hidden');
 }
 function exportFreeBacklinkAudit(){
@@ -989,11 +1024,12 @@ function exportFreeBacklinkAudit(){
  const d=crawlyBacklinkScanData;
  const rows=[['Type','Domain','Links','Domain rating','PageRank rank','Competitors']];
  (d.rows||[]).forEach(x=>rows.push(['Referring domain',x.source_domain,x.link_count,x.domain_rating,x.pagerank_rank,'']));
+ (d.changes||[]).forEach(x=>rows.push(['Observed today: '+x.change_type,x.source_domain,x.current_link_count,'','', 'Previous count: '+x.previous_link_count]));
  (d.link_gap||[]).forEach(x=>rows.push(['Competitor link gap',x.source_domain,x.link_count,'','',(x.competitors||[]).join('; ')]));
  (d.outlinks||[]).forEach(x=>rows.push(['Outgoing domain',x.target_domain,x.link_count,'','','']));
  (d.competitor_profiles||[]).forEach(x=>rows.push(['Competitor summary',x.domain,x.total_links,'','',x.referring_domains+' referring domains']));
  const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
- download(csv,'free-backlink-audit-'+(d.target||'website')+'.csv','text/csv;charset=utf-8;');
+ download('free-backlink-audit-'+(d.target||'website')+'.csv',csv,'text/csv;charset=utf-8;');
 }
 function exportBacklinkExplorer(kind){
  if(!backlinkExplorerData)return;
