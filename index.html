@@ -204,7 +204,7 @@
  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
   <div><div class="paneltitle">Backlink results</div><div class="sub" id="direct-backlink-caption">Enter your website and press Find backlinks.</div></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-   <button id="direct-backlink-more-sites" class="btn secondary small hidden" onclick="generateMoreFreeBacklinks()">↻ Generate more free backlink sites</button>
+   <button id="direct-backlink-more-sites" class="btn secondary small hidden" onclick="generateMoreFreeBacklinks()">↻ Generate more (up to 150)</button>
    <button class="btn secondary small" onclick="exportDirectBacklinkResults()">Export CSV</button>
   </div>
  </div>
@@ -653,7 +653,7 @@ function updateBacklinkFinderMode(){
  document.getElementById('backlink-prospect-fields').classList.toggle('hidden',!['free','prospects'].includes(mode));
  document.getElementById('direct-backlink-saved-card').classList.toggle('hidden',!['free','prospects'].includes(mode));
  const moreSites=document.getElementById('direct-backlink-more-sites');
- if(moreSites){moreSites.classList.toggle('hidden',mode!=='free'||!directBacklinkFreeLoaded);moreSites.disabled=false;moreSites.textContent='↻ Generate more free backlink sites';}
+ if(moreSites){moreSites.classList.toggle('hidden',mode!=='free'||!directBacklinkFreeLoaded);moreSites.disabled=false;moreSites.textContent='↻ Generate more (up to 150)';}
  const help=document.getElementById('backlink-finder-help');
  const button=document.getElementById('direct-backlink-search');
  if(mode==='free'){
@@ -821,14 +821,15 @@ function renderFreeBacklinkResults(data,append=false){
   '<div class="tablewrap"><table style="min-width:1050px"><thead><tr><th>#</th><th>Submission platform</th><th>Backlink type / relevance</th><th>Access</th><th>How to submit / link note</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
   '<div class="empty">No curated or searchable platforms matched this batch. Try another category or click Generate more.</div>';
  const metrics='<div class="backlink-meta">Niche-matched curated platforms: '+Number(data.curated_count||0)+
-  ' · Topic-matched live search candidates in this batch: '+Number(data.search_count||0)+
-  ' · Google/public queries searched: '+googleSearches.length+
+  ' · Topic-matched search candidates in this batch: '+Number(data.search_count||0)+
+  ' · Distinct search queries: '+Number(data.queries_searched||googleSearches.length)+
+  ' · Search capacity: up to '+Number(data.raw_candidate_capacity||googleSearches.length*10)+' raw URLs / 150 unique candidates'+
   (append?' · New unique rows added: '+added:'')+'</div>';
  const warning='<div class="backlink-help">'+esc(data.notice||'Review every site before submitting.')+'</div>';
  document.getElementById('direct-backlink-results').innerHTML=googleActions+metrics+table+warning;
  directBacklinkFreeLoaded=true;
  const more=document.getElementById('direct-backlink-more-sites');
- if(more){more.classList.remove('hidden');more.disabled=false;more.textContent='↻ Generate more free backlink sites';}
+ if(more){more.classList.remove('hidden');more.disabled=false;more.textContent='↻ Generate more (up to 150)';}
  loadDirectSavedProspects();
 }
 async function generateMoreFreeBacklinks(){
@@ -848,8 +849,10 @@ async function generateMoreFreeBacklinks(){
   const response=await fetch(query,{cache:'no-store'});
   const data=await response.json();
   if(!response.ok)throw new Error(data.detail||'Could not find more free backlink sites.');
+  const beforeCount=directBacklinkResults.length;
   renderFreeBacklinkResults(data,true);
-  status.textContent='Search batch '+(nextBatch+1)+' complete. '+Number(data.search_count||0)+' new search candidates found; repeated domains were removed.';
+  const addedCount=directBacklinkResults.length-beforeCount;
+  status.textContent='Search batch '+(nextBatch+1)+' complete: '+addedCount+' additional unique opportunities added. Total loaded: '+directBacklinkResults.length+'. The batch searched '+Number(data.queries_searched||0)+' queries and returned '+Number(data.search_count||0)+' topic-matched search candidates.';
  }catch(error){
   status.textContent=error.message||'Could not generate more free backlink opportunities.';
   if(more){more.disabled=false;more.textContent='↻ Retry generate more free backlink sites';}
