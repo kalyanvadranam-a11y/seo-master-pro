@@ -147,24 +147,25 @@
 <div class="notice"><b>Important:</b> YES means the target link is currently present in the source page HTML; NO means it was not found. This checks whether the backlink is live, not whether a publisher has manually approved it. To show actual referral traffic per link, upload a GA4 export containing Page referrer plus Views and/or Sessions. A backlink URL by itself cannot reveal visitor counts.</div>
 </section>
 <section id="linkbuilding" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">BACKLINK RESEARCH</div><div class="h1">Backlink Finder</div><div class="sub">Find real referring domains to your site, discover competitor link sources, or research potential publishers. These result types are kept separate.</div></div><span class="pill green">Public link graph</span></div>
+<div class="pagehead"><div><div class="eyebrow">BACKLINK RESEARCH</div><div class="h1">Backlink Finder</div><div class="sub">Find places where you can submit original articles, PDFs, images, bookmarks, business listings and professional profiles. Paste your website once to get a niche-aware shortlist, then generate more opportunities.</div></div><span class="pill green">Free submission finder</span></div>
 <div class="card">
  <div class="paneltitle">1. Enter your website</div>
  <div class="formrow"><input id="direct-backlink-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"></div>
  <div class="paneltitle" style="margin-top:18px">2. Choose what to find</div>
  <div class="formrow">
   <select id="backlink-finder-mode" class="field grow" onchange="updateBacklinkFinderMode()">
+   <option value="free" selected>Free backlink submission sites — articles, PDFs, images, directories, bookmarks and profiles</option>
    <option value="existing">Existing backlinks — domains already linking to my site</option>
    <option value="gap">Competitor link gap — domains linking to competitors</option>
-   <option value="prospects">Potential publisher websites — places to approach</option>
+   <option value="prospects">Niche-specific publisher search — live web results</option>
   </select>
  </div>
  <div id="backlink-competitor-fields" class="hidden">
   <div class="sub" style="margin-top:14px">Enter competitor domains, separated by commas (up to 10).</div>
   <div class="formrow"><input id="direct-backlink-competitors" class="field grow" maxlength="1200" placeholder="competitor1.com, competitor2.com"></div>
  </div>
- <div id="backlink-prospect-fields" class="hidden">
-  <div class="paneltitle" style="margin-top:16px">Choose the type of publisher</div>
+ <div id="backlink-prospect-fields">
+  <div class="paneltitle" style="margin-top:16px">Choose the type of free backlink submission opportunity</div>
   <div class="formrow">
    <select id="direct-backlink-type" class="field grow">
     <option value="all">All backlink submission types</option>
@@ -190,19 +191,22 @@
    </select>
   </div>
   <div class="formrow">
-   <input id="direct-backlink-topic" class="field grow" maxlength="180" placeholder="Your industry / topic, e.g. interior design or job updates">
+   <input id="direct-backlink-topic" class="field grow" maxlength="180" placeholder="Optional: your website niche, e.g. jobs, education, technology or interior design">
   </div>
  </div>
  <div class="formrow">
-  <button id="direct-backlink-search" class="btn" onclick="findDirectBacklinks()">Find backlinks</button>
+  <button id="direct-backlink-search" class="btn" onclick="findDirectBacklinks()">Find free backlink sites</button>
  </div>
- <div class="hint" id="backlink-finder-help">This mode lists referring domains that already link to your website in the public Common Crawl graph. It does not invent source page URLs.</div>
+ <div class="hint" id="backlink-finder-help">Paste your website and choose a submission type. The tool checks your page topic, displays free-first platforms such as article publishers and sharing sites, and provides new web-search batches when you click Generate more. It does not create or publish accounts or links for you.</div>
  <div class="status" id="direct-backlink-status" aria-live="polite"></div>
 </div>
 <div class="card" style="margin-top:15px">
  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
   <div><div class="paneltitle">Backlink results</div><div class="sub" id="direct-backlink-caption">Enter your website and press Find backlinks.</div></div>
-  <button class="btn secondary small" onclick="exportDirectBacklinkResults()">Export CSV</button>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+   <button id="direct-backlink-more-sites" class="btn secondary small hidden" onclick="generateMoreFreeBacklinks()">↻ Generate more free backlink sites</button>
+   <button class="btn secondary small" onclick="exportDirectBacklinkResults()">Export CSV</button>
+  </div>
  </div>
  <div id="direct-backlink-results" class="empty">Your referring domains or link-source prospects will appear here.</div>
 </div>
@@ -211,7 +215,7 @@
  <div class="sub">Save potential publisher URLs to review later. These are not existing backlinks.</div>
  <div id="direct-backlink-saved" class="empty">No saved publisher opportunities yet.</div>
 </div>
-<div class="notice"><b>Important distinction:</b> Existing backlinks are links already pointing to your website. Competitor link-gap results are domains that link to competitors but not to your domain. Publisher search results are only possible places to approach. The free public link graph reports referring domains, not individual source-page URLs or anchor text. It is based on a sample of the web and is refreshed quarterly.</div>
+<div class="notice"><b>Important:</b> A submission opportunity is not a backlink until the site accepts and publishes your content. The tool never invents DA/DR or promises dofollow links. Create original, relevant material and review each site's free-plan, editorial and link rules. Google identifies automated link creation and low-quality directory/bookmark links as link spam; focus on audience value, not bulk submissions.</div>
 </section>
 </div><div class="footer">SEO Master Pro · Free-first SEO research workspace · Data sources are labelled transparently</div></main></div><script>
 let keywordData=[],keywordBatch=0,keywordQuery='',keywordEffectiveQuery='',auditCount=0;function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.add('hidden'));document.getElementById(page).classList.remove('hidden');document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=({overview:'Overview',keywords:'Keyword Research',audit:'Website Audit',onpagewriter:'On-Page SEO Writer',competitor:'Competitor Research',saved:'Saved Research',trends:'Trends & Insights',traffic:'Traffic Tester',backlinkaudit:'Backlink Audit',linkbuilding:'Backlink Finder'})[page];if(page==='saved')loadSaved();}document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));function quickSearch(){document.getElementById('keywordq').value=document.getElementById('quickq').value;document.getElementById('country').value=document.getElementById('quickcountry').value;go('keywords');searchKeywords()}
@@ -641,24 +645,29 @@ function exportBacklinkAudit(){
  const csv=[headers,...values].map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
  download(csv,'backlink-audit-report.csv','text/csv;charset=utf-8;');
 }
-let directBacklinkResults=[],directBacklinkQuery='',directBacklinkTarget='',directBacklinkMode='existing',directBacklinkUrl='',directBacklinkOffset=0,directBacklinkHasMore=false;
+let directBacklinkResults=[],directBacklinkQuery='',directBacklinkTarget='',directBacklinkMode='free',directBacklinkUrl='',directBacklinkOffset=0,directBacklinkHasMore=false,directBacklinkBatch=0;
 function updateBacklinkFinderMode(){
  const mode=document.getElementById('backlink-finder-mode').value;
  directBacklinkMode=mode;
  document.getElementById('backlink-competitor-fields').classList.toggle('hidden',mode!=='gap');
- document.getElementById('backlink-prospect-fields').classList.toggle('hidden',mode!=='prospects');
- document.getElementById('direct-backlink-saved-card').classList.toggle('hidden',mode!=='prospects');
+ document.getElementById('backlink-prospect-fields').classList.toggle('hidden',!['free','prospects'].includes(mode));
+ document.getElementById('direct-backlink-saved-card').classList.toggle('hidden',!['free','prospects'].includes(mode));
+ const moreSites=document.getElementById('direct-backlink-more-sites');
+ if(moreSites){moreSites.classList.toggle('hidden',mode!=='free');moreSites.disabled=false;moreSites.textContent='↻ Generate more free backlink sites';}
  const help=document.getElementById('backlink-finder-help');
  const button=document.getElementById('direct-backlink-search');
- if(mode==='existing'){
+ if(mode==='free'){
+  help.textContent='Find free-first article, PDF, image, bookmarking, directory and profile platforms. The website topic is inferred from its title and headings; add a niche to refine the shortlist. Use Generate more for fresh search batches.';
+  button.textContent='Find free backlink sites';
+ }else if(mode==='existing'){
   help.textContent='Find real referring domains already linking to your website. Use the Load 100 more referring domains button above the results table to fetch additional batches. This free source does not provide individual page URLs or anchor text.';
   button.textContent='Find existing backlinks';
  }else if(mode==='gap'){
   help.textContent='Find domains that link to the competitor websites you enter, but were not found linking to your website. These are link-building prospects, not existing backlinks to you.';
   button.textContent='Find competitor link sources';
  }else{
-  help.textContent='Search for PDF, image, bookmark, directory, article and other submission platforms for your topic. Open the exact query in Google from the results panel. Opportunities must be reviewed; this tool does not publish links.';
-  button.textContent='Find backlink opportunities';
+  help.textContent='Search the public web for niche-specific publishers, guest post pages and contributor opportunities. Results are candidates to review, not confirmed backlink placements.';
+  button.textContent='Find niche publisher prospects';
  }
  document.getElementById('direct-backlink-status').textContent='';
 }
@@ -673,13 +682,13 @@ function loadDirectSavedProspects(){
  '</tbody></table></div>';
 }
 function saveDirectProspect(index){
- const item=directBacklinkResults[index];if(!item||directBacklinkMode!=='prospects')return;
+ const item=directBacklinkResults[index];if(!item||!['free','prospects'].includes(directBacklinkMode))return;
  let saved=[];
  try{saved=JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]');if(!Array.isArray(saved))saved=[];}catch(_){saved=[];}
  if(saved.some(x=>x.url===item.url&&x.target===directBacklinkTarget)){
   document.getElementById('direct-backlink-status').textContent='This publisher is already saved.';return;
  }
- saved.unshift({title:item.title,url:item.url,domain:item.domain,type:item.backlink_type,target:directBacklinkTarget,saved_at:new Date().toISOString()});
+ saved.unshift({title:item.name||item.title||item.domain,url:item.url,domain:item.domain,type:item.backlink_type||item.category||'Backlink opportunity',target:directBacklinkTarget,saved_at:new Date().toISOString()});
  try{localStorage.setItem('seoMasterProDirectBacklinkSaved',JSON.stringify(saved.slice(0,500)));}catch(_){}
  loadDirectSavedProspects();
  const button=Array.from(document.querySelectorAll('#direct-backlink-results button[data-save-index]')).find(x=>Number(x.dataset.saveIndex)===index);
@@ -768,6 +777,82 @@ function renderLinkGapResults(data){
    '<div class="hint">Competitors absent from this data release: '+esc(data.skipped_competitors.join(', '))+'</div>');
  }
 }
+
+function renderFreeBacklinkResults(data,append=false){
+ const incoming=Array.isArray(data.results)?data.results:[];
+ if(!append)directBacklinkResults=[];
+ const seen=new Set(directBacklinkResults.map(item=>String(item.domain||new URL(item.url).hostname||'').toLowerCase()));
+ let added=0;
+ incoming.forEach(item=>{
+  let domain=String(item.domain||'').toLowerCase();
+  if(!domain){try{domain=new URL(item.url).hostname.toLowerCase();}catch(_){return;}}
+  if(domain&&!seen.has(domain)){seen.add(domain);directBacklinkResults.push(item);added++;}
+ });
+ directBacklinkTarget=data.target_domain||directBacklinkTarget;
+ directBacklinkQuery=data.query||directBacklinkQuery;
+ directBacklinkBatch=Number(data.batch||0);
+ document.getElementById('direct-backlink-caption').textContent=
+  'Target: '+data.target_domain+' · Topic detected: '+(data.topic_detected||'not available')+
+  ' · '+directBacklinkResults.length.toLocaleString()+' opportunities loaded';
+ const googleSearchUrl=data.google_search_url||('https://www.google.com/search?q='+encodeURIComponent(data.query||''));
+ const category=document.getElementById('direct-backlink-type').value;
+ const googleActions='<div class="formrow" style="margin:10px 0;gap:8px;flex-wrap:wrap">'+
+  '<a class="btn secondary small" href="'+esc(googleSearchUrl)+'" target="_blank" rel="noopener noreferrer">Open this submission search in Google ↗</a>'+
+  '</div><div class="backlink-help">Detected topic: '+esc(data.topic_detected||'not available')+
+  ' · Category: '+esc(category)+' · Search provider used inside the app: '+esc(data.provider||'public web search')+
+  '. The Google button opens the same query directly in Google.</div>';
+ const savedUrls=new Set();
+ try{JSON.parse(localStorage.getItem('seoMasterProDirectBacklinkSaved')||'[]').forEach(x=>savedUrls.add(x.url+'|'+directBacklinkTarget));}catch(_){}
+ const rows=directBacklinkResults.map((item,index)=>{
+  const title=item.name||item.title||item.domain||'Submission platform';
+  const source=item.source||'Curated platform';
+  const saved=savedUrls.has(item.url+'|'+directBacklinkTarget);
+  const linkNote=item.link_note||'Submission and link attributes are not verified; review the publisher rules.';
+  const how=item.how_to||'Open the site, locate its official submit/register page, and confirm that it accepts your topic and a website link.';
+  return '<tr><td>'+(index+1)+'</td>'+
+   '<td><b>'+esc(title)+'</b><div class="backlink-meta"><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.domain||item.url)+'</a></div><div class="hint">'+esc(item.best_for||item.description||'Review this platform before submitting.')+'</div></td>'+
+   '<td><span class="pill">'+esc(item.backlink_type||item.category||'Other')+'</span><div class="backlink-meta">'+esc(item.relevance||'Review relevance')+'</div></td>'+
+   '<td>'+esc(item.access||'Check current free plan')+'</td>'+
+   '<td>'+esc(how)+'<span class="backlink-site-note">'+esc(linkNote)+'</span></td>'+
+   '<td><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Visit ↗</a><div style="margin-top:7px"><button class="btn secondary small" data-save-index="'+index+'" onclick="saveDirectProspect('+index+')" '+(saved?'disabled':'')+'>'+(saved?'Saved':'Save')+'</button></div><div class="backlink-meta">'+esc(source)+'</div></td></tr>';
+ }).join('');
+ const table=directBacklinkResults.length?
+  '<div class="tablewrap"><table style="min-width:1050px"><thead><tr><th>#</th><th>Submission platform</th><th>Type / fit</th><th>Access</th><th>How to submit / link note</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div>':
+  '<div class="empty">No curated or searchable platforms matched this batch. Try another category or click Generate more.</div>';
+ const metrics='<div class="backlink-meta">Curated platforms: '+Number(data.curated_count||0)+
+  ' · New public-search candidates in this batch: '+Number(data.search_count||0)+
+  (append?' · New rows added: '+added:'')+'</div>';
+ const warning='<div class="backlink-help">'+esc(data.notice||'Review every site before submitting.')+'</div>';
+ document.getElementById('direct-backlink-results').innerHTML=googleActions+metrics+table+warning;
+ const more=document.getElementById('direct-backlink-more-sites');
+ if(more){more.classList.remove('hidden');more.disabled=false;more.textContent='↻ Generate more free backlink sites';}
+ loadDirectSavedProspects();
+}
+async function generateMoreFreeBacklinks(){
+ if(directBacklinkMode!=='free'||!directBacklinkUrl)return;
+ const more=document.getElementById('direct-backlink-more-sites');
+ const status=document.getElementById('direct-backlink-status');
+ if(more){more.disabled=true;more.textContent='Finding more sites…';}
+ status.textContent='Searching a new set of article, directory, document, image and profile submission opportunities…';
+ try{
+  const category=document.getElementById('direct-backlink-type').value;
+  const country=document.getElementById('direct-backlink-country').value;
+  const topic=document.getElementById('direct-backlink-topic').value.trim();
+  const nextBatch=directBacklinkBatch+1;
+  const query='/api/backlink-sites?url='+encodeURIComponent(directBacklinkUrl)+
+   '&category='+encodeURIComponent(category)+'&country='+encodeURIComponent(country)+
+   '&topic='+encodeURIComponent(topic)+'&batch='+encodeURIComponent(nextBatch);
+  const response=await fetch(query,{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Could not find more free backlink sites.');
+  renderFreeBacklinkResults(data,true);
+  status.textContent='Search batch '+(nextBatch+1)+' complete. '+Number(data.search_count||0)+' new search candidates found; repeated domains were removed.';
+ }catch(error){
+  status.textContent=error.message||'Could not generate more free backlink opportunities.';
+  if(more){more.disabled=false;more.textContent='↻ Retry generate more free backlink sites';}
+ }
+}
+
 async function findDirectBacklinks(){
  const url=document.getElementById('direct-backlink-url').value.trim();
  const mode=document.getElementById('backlink-finder-mode').value;
@@ -778,10 +863,10 @@ async function findDirectBacklinks(){
  let parsed;try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
  if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
  button.disabled=true;
- const defaultButton=mode==='existing'?'Find existing backlinks':mode==='gap'?'Find competitor link sources':'Find publisher opportunities';
+ const defaultButton=mode==='free'?'Find free backlink sites':mode==='existing'?'Find existing backlinks':mode==='gap'?'Find competitor link sources':'Find niche publisher prospects';
  button.textContent='Searching…';
  resultBox.innerHTML='<div class="empty">Searching the selected backlink data source…</div>';
- directBacklinkResults=[];directBacklinkOffset=0;directBacklinkHasMore=false;directBacklinkUrl=parsed.toString();directBacklinkTarget=parsed.hostname;
+ directBacklinkResults=[];directBacklinkOffset=0;directBacklinkHasMore=false;directBacklinkBatch=0;directBacklinkUrl=parsed.toString();directBacklinkTarget=parsed.hostname;
  try{
   let response,data;
   if(mode==='existing'||mode==='gap'){
@@ -789,6 +874,15 @@ async function findDirectBacklinks(){
    if(mode==='gap'&&!competitors)throw new Error('Enter at least one competitor domain first.');
    const query='/api/backlink-finder?url='+encodeURIComponent(parsed.toString())+
     '&mode='+encodeURIComponent(mode)+'&limit=100&offset=0&competitors='+encodeURIComponent(competitors);
+   response=await fetch(query,{cache:'no-store'});
+  }else if(mode==='free'){
+   const category=document.getElementById('direct-backlink-type').value;
+   const country=document.getElementById('direct-backlink-country').value;
+   const topic=document.getElementById('direct-backlink-topic').value.trim();
+   directBacklinkBatch=0;
+   const query='/api/backlink-sites?url='+encodeURIComponent(parsed.toString())+
+    '&category='+encodeURIComponent(category)+'&country='+encodeURIComponent(country)+
+    '&topic='+encodeURIComponent(topic)+'&batch=0';
    response=await fetch(query,{cache:'no-store'});
   }else{
    const category=document.getElementById('direct-backlink-type').value;
@@ -809,6 +903,9 @@ async function findDirectBacklinks(){
   }else if(mode==='gap'){
    renderLinkGapResults(data);
    status.textContent='Competitor link-gap search complete. '+directBacklinkResults.length+' possible link-source domains returned.';
+  }else if(mode==='free'){
+   renderFreeBacklinkResults(data,false);
+   status.textContent='Found '+directBacklinkResults.length+' free-first submission opportunities. Click Generate more to search another batch.';
   }else{
    directBacklinkResults=Array.isArray(data.results)?data.results:[];
    document.getElementById('direct-backlink-caption').textContent=
@@ -852,8 +949,8 @@ function exportDirectBacklinkResults(){
   rows=[['Referring domain','Competitor count','Competitors linked','OpenPageScore','PageRank Score','Last seen'],
    ...directBacklinkResults.map(x=>[x.domain,x.count,(x.links_to||[]).join('; '),x.openpage_score,x.pagerank_score,x.last_seen])];
  }else{
-  rows=[['Title','Website URL','Domain','Backlink opportunity type','Description'],
-   ...directBacklinkResults.map(x=>[x.title,x.url,x.domain,x.backlink_type,x.description])];
+  rows=[['Platform','Website URL','Domain','Type','Access','Best for','How to submit','Link note','Source'],
+   ...directBacklinkResults.map(x=>[x.name||x.title,x.url,x.domain,x.backlink_type||x.category,x.access,x.best_for||x.description,x.how_to,x.link_note,x.source])];
  }
  const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
@@ -927,7 +1024,7 @@ async function startHealthTest(){
  message.textContent=healthTestStopRequested?'Test stopped. '+(completed+failed)+' of '+count+' checks processed.':'Test complete: '+completed+' passed, '+failed+' failed.';
 }
 async function loadCounts(){let r=await fetch('/api/saved'),d=await r.json();document.getElementById('m-saved').textContent=d.length}function openTrends(){let q=document.getElementById('trendq').value.trim();if(!q)return alert('Enter a topic.');let c=document.getElementById('trendcountry').value;window.open('https://trends.google.com/trends/explore?geo='+c+'&q='+encodeURIComponent(q),'_blank','noopener')}
-loadCounts();loadDirectSavedProspects();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});
+loadCounts();loadDirectSavedProspects();updateBacklinkFinderMode();fetch('/api/health').then(r=>r.json()).then(x=>{if(!x.ok)document.querySelector('.pill.green').textContent='● Check server'}).catch(()=>{});
 
 let onPageSeoData=null;
 function clearOnPageSeoWriter(){
