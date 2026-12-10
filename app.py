@@ -6017,11 +6017,16 @@ def _social_available_generate_models(api_key):
 def social_content_model_status():
     """Safe diagnostic: returns model IDs, never API credentials."""
     api_key = (os.environ.get('GEMINI_API_KEY') or '').strip()
-    configured = re.sub(r'[^a-zA-Z0-9._-]', '', (os.environ.get('GEMINI_MODEL') or 'gemini-3.8-flash').strip())
+    configured_raw = (os.environ.get('GEMINI_MODEL') or '').strip()
+    configured = re.sub(r'[^a-zA-Z0-9._-]', '', configured_raw) if configured_raw else 'gemini-3.5-flash-lite'
     if not api_key:
-        return {'ok': False, 'api_key_configured': False, 'configured_model': configured, 'available_models': []}
+        return {'ok': False, 'api_key_configured': False, 'configured_model': configured,
+                'api': 'Gemini Interactions API', 'available_models': []}
     available = _social_available_generate_models(api_key)
-    preferred = [configured, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
+    # Gemini 2.5 Flash is retired for new users. Keep the current Flash-Lite
+    # model first, then try current-generation multimodal models only.
+    preferred = [configured, 'gemini-3.5-flash-lite', 'gemini-3.8-flash',
+                 'gemini-3.5-flash', 'gemini-4-hydrogen']
     candidates = []
     for name in preferred:
         if name and (not available or name in available) and name not in candidates:
@@ -6030,6 +6035,7 @@ def social_content_model_status():
         'ok': True,
         'api_key_configured': True,
         'configured_model': configured,
+        'api': 'Gemini Interactions API',
         'available_models': available,
         'fallback_candidates': candidates,
         'model_list_verified': bool(available)
@@ -6156,30 +6162,72 @@ async def social_content_generator(
         'Do not include unsupported statistics or performance guarantees.'
     )
 
-    model = re.sub(r'[^a-zA-Z0-9._-]', '', (os.environ.get('GEMINI_MODEL') or 'gemini-3.8-flash').strip())
+    configured_raw = (os.environ.get('GEMINI_MODEL') or '').strip()
+    model = re.sub(r'[^a-zA-Z0-9._-]', '', configured_raw) if configured_raw else 'gemini-3.5-flash-lite'
     if not model:
-        model = 'gemini-3.8-flash'
+        model = 'gemini-3.5-flash-lite'
     encoded = __import__('base64').b64encode(raw).decode('ascii')
-    payload = {
-        'contents': [{
-            'role': 'user',
-            'parts': [
-                {'text': prompt},
-                {'inlineData': {'mimeType': expected_mime, 'data': encoded}}
-            ]
-        }],
-        'generationConfig': {
-            'responseMimeType': 'application/json',
-            'temperature': 0.85,
-            'maxOutputTokens': 5000
-        }
+    media_type = 'image' if expected_mime.startswith('image/') else 'video'
+    input_blocks = [
+        {'type': 'text', 'text': prompt},
+        {'type': media_type, 'data': encoded, 'mime_type': expected_mime}
+    ]
+
+    # Gemini's current Interactions API uses multimodal content blocks and the
+    # response_format schema. The Developer API key remains the same.
+    response_schema = {
+        'type': 'object',
+        'properties': {
+            'media_summary': {'type': 'string'},
+            'primary_topic': {'type': 'string'},
+            'content_type': {'type': 'string'},
+            'hook': {'type': 'string'},
+            'short_line': {'type': 'string'},
+            'seo_title': {'type': 'string'},
+            'seo_description': {'type': 'string'},
+            'instagram_caption': {'type': 'string'},
+            'facebook_caption': {'type': 'string'},
+            'youtube_title': {'type': 'string'},
+            'youtube_description': {'type': 'string'},
+            'linkedin_caption': {'type': 'string'},
+            'tiktok_caption': {'type': 'string'},
+            'threads_post': {'type': 'string'},
+            'whatsapp_status': {'type': 'string'},
+            'x_post': {'type': 'string'},
+            'pinterest_description': {'type': 'string'},
+            'call_to_action': {'type': 'string'},
+            'alt_text': {'type': 'string'},
+            'seo_keywords': {'type': 'array', 'items': {'type': 'string'}},
+            'seo_tags': {'type': 'array', 'items': {'type': 'string'}},
+            'hashtags': {
+                'type': 'object',
+                'properties': {
+                    'instagram': {'type': 'array', 'items': {'type': 'string'}},
+                    'facebook': {'type': 'array', 'items': {'type': 'string'}},
+                    'youtube': {'type': 'array', 'items': {'type': 'string'}},
+                    'linkedin': {'type': 'array', 'items': {'type': 'string'}},
+                    'tiktok': {'type': 'array', 'items': {'type': 'string'}},
+                    'threads': {'type': 'array', 'items': {'type': 'string'}},
+                    'x': {'type': 'array', 'items': {'type': 'string'}},
+                    'pinterest': {'type': 'array', 'items': {'type': 'string'}}
+                },
+                'required': ['instagram', 'facebook', 'youtube', 'linkedin', 'tiktok', 'threads', 'x', 'pinterest']
+            },
+            'hashtag_note': {'type': 'string'}
+        },
+        'required': [
+            'media_summary', 'primary_topic', 'content_type', 'hook', 'short_line',
+            'seo_title', 'seo_description', 'instagram_caption', 'facebook_caption',
+            'youtube_title', 'youtube_description', 'linkedin_caption', 'tiktok_caption',
+            'threads_post', 'whatsapp_status', 'x_post', 'pinterest_description',
+            'call_to_action', 'alt_text', 'seo_keywords', 'seo_tags', 'hashtags', 'hashtag_note'
+        ]
     }
 
-    # Discover models enabled for this key. Prefer the configured model, then
-    # multimodal fallbacks; if model discovery is temporarily unavailable, try
-    # the known fallback IDs and let the API validate access.
+    # Prefer Google's current Flash-Lite model; never call the retired 2.5 model.
     available_models = _social_available_generate_models(api_key)
-    fallback_order = [model, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
+    fallback_order = [model, 'gemini-3.5-flash-lite', 'gemini-3.8-flash',
+                      'gemini-3.5-flash', 'gemini-4-hydrogen']
     model_candidates = []
     for candidate_model in fallback_order:
         if candidate_model not in model_candidates and (
@@ -6194,89 +6242,112 @@ async def social_content_generator(
     attempts_log = []
     last_http_code = None
     last_detail = ''
+    endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions'
     for model_index, candidate_model in enumerate(model_candidates):
-        # Retry the primary model once after a brief pause, then switch models.
-        attempts_for_model = 2 if model_index == 0 else 1
+        # A short exponential backoff helps with temporary 503 serving pressure.
+        attempts_for_model = 3 if model_index == 0 else 1
         model_succeeded = False
         for attempt_index in range(attempts_for_model):
-            endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + candidate_model + ':generateContent'
+            payload = {
+                'model': candidate_model,
+                'input': input_blocks,
+                'store': False,
+                'response_format': {
+                    'type': 'text',
+                    'mime_type': 'application/json',
+                    'schema': response_schema
+                },
+                'generation_config': {'max_output_tokens': 5000}
+            }
             req = Request(
                 endpoint,
                 data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                 headers={
                     'Content-Type': 'application/json',
                     'x-goog-api-key': api_key,
-                    'User-Agent': 'SEOMasterPro/1.0'
+                    'Api-Revision': '2026-05-20',
+                    'User-Agent': 'SEOMasterPro/1.1'
                 },
                 method='POST'
             )
             try:
-                with urlopen(req, timeout=120) as response:
-                    response_body = response.read(2_000_000).decode('utf-8', 'replace')
+                with urlopen(req, timeout=180) as response:
+                    response_body = response.read(3_000_000).decode('utf-8', 'replace')
                 model_response = json.loads(response_body)
+                returned_status = str(model_response.get('status') or '').lower()
+                if returned_status in ('failed', 'cancelled'):
+                    failures = model_response.get('errors') or model_response.get('error') or []
+                    last_detail = str(failures)[:350]
+                    last_http_code = 503
+                    attempts_log.append(candidate_model + ' (interaction ' + returned_status + ')')
+                    model_response = None
+                    break
                 model_used = candidate_model
                 model_succeeded = True
                 break
             except HTTPError as exc:
                 last_http_code = exc.code
                 try:
-                    error_data = json.loads(exc.read(12000).decode('utf-8', 'replace'))
+                    error_data = json.loads(exc.read(16000).decode('utf-8', 'replace'))
                     last_detail = str((error_data.get('error') or {}).get('message') or '')
                 except Exception:
                     last_detail = ''
                 if exc.code in (401, 403):
-                    raise HTTPException(503, 'Gemini rejected the configured API key or its permissions. Check GEMINI_API_KEY in Render Environment.')
+                    raise HTTPException(
+                        503,
+                        'Gemini rejected the configured API key or its permissions. Check GEMINI_API_KEY in Render Environment.'
+                    )
                 if exc.code == 429:
-                    raise HTTPException(429, 'Gemini API quota or rate limit reached. Switching models may not solve a project-level quota limit. Check Google AI Studio usage and limits.')
+                    raise HTTPException(
+                        429,
+                        'Gemini API quota or rate limit reached. Check Google AI Studio usage and project limits; changing models may not fix a project-wide quota.'
+                    )
                 attempts_log.append(candidate_model + ' (HTTP ' + str(exc.code) + ')')
-                # 503 means capacity is temporarily exhausted; 404 means this
-                # model ID is not served on this endpoint. Try the next model.
                 if exc.code == 503 and attempt_index + 1 < attempts_for_model:
-                    __import__('time').sleep(1.5)
+                    __import__('time').sleep(1 if attempt_index == 0 else 3)
                     continue
                 if exc.code not in (404, 500, 502, 503, 504):
                     raise HTTPException(
                         502,
-                        'Gemini rejected the media request (HTTP ' + str(exc.code) + '). ' +
-                        (last_detail[:350] if last_detail else 'Check the selected media type and try again.')
+                        'Gemini Interactions API rejected the media request (HTTP ' + str(exc.code) + '). ' +
+                        (last_detail[:350] if last_detail else 'Check the media type and request format.')
                     )
                 break
             except (URLError, TimeoutError, socket.timeout):
                 last_http_code = 504
-                last_detail = 'The model request timed out or the connection was interrupted.'
+                last_detail = 'Gemini Interactions API timed out or the connection was interrupted.'
                 attempts_log.append(candidate_model + ' (connection timeout)')
                 break
             except (json.JSONDecodeError, UnicodeDecodeError):
                 last_http_code = 502
-                last_detail = 'Gemini returned an unreadable response.'
+                last_detail = 'Gemini returned an unreadable Interactions API response.'
                 attempts_log.append(candidate_model + ' (invalid response)')
                 break
         if model_succeeded:
             break
 
     if model_response is None:
-        tried = ', '.join(attempts_log[:6]) or ', '.join(model_candidates)
+        tried = ', '.join(attempts_log[:8]) or ', '.join(model_candidates)
         if last_http_code in (503, 500, 502, 504, 404):
             raise HTTPException(
                 503,
-                'Gemini could not serve this upload on the available models right now. Tried: ' +
-                tried + '. Please retry after a short pause. ' +
-                (last_detail[:250] if last_detail else '')
+                'Gemini Interactions API could not serve this upload on the available models. Tried: ' +
+                tried + '. ' +
+                (last_detail[:300] if last_detail else 'The API may be temporarily overloaded or the model may not be enabled for this key.')
             )
         raise HTTPException(502, 'Gemini media analysis failed. Tried: ' + tried)
 
-    candidates = model_response.get('candidates') or []
-    parts = ((candidates[0].get('content') or {}).get('parts') or []) if candidates else []
+    output_steps = model_response.get('steps') or []
+    answer_parts = []
+    for step in output_steps:
+        if isinstance(step, dict) and step.get('type') == 'model_output':
+            answer_parts.extend(step.get('content') or [])
     answer_text = '\n'.join(
-        str(part.get('text') or '') for part in parts
-        if isinstance(part, dict) and part.get('text')
+        str(part.get('text') or '') for part in answer_parts
+        if isinstance(part, dict) and part.get('type') == 'text' and part.get('text')
     ).strip()
     if not answer_text:
-        feedback = model_response.get('promptFeedback') or {}
-        message = 'Gemini could not analyze this file. Try another image or a shorter video.'
-        if feedback.get('blockReason'):
-            message = 'Gemini blocked this media request under its safety settings. Try a different file.'
-        raise HTTPException(422, message)
+        raise HTTPException(422, 'Gemini completed the interaction but returned no text for this media. Try another image or a shorter video.')
     try:
         result = _social_parse_model_json(answer_text)
     except Exception:
