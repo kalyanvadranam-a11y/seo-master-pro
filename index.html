@@ -1544,7 +1544,7 @@ function renderOnPageSeoResults(data){
  document.getElementById('onpage-m-keyword-ideas').textContent=Number(summary.google_keyword_suggestions||0).toLocaleString();
  const inventory=Array.isArray(data.existing_keyword_inventory)?data.existing_keyword_inventory:[];
  document.getElementById('onpage-m-existing-keywords').textContent=Number(summary.existing_keyword_count||inventory.length).toLocaleString();
- document.getElementById('onpage-m-content-only').textContent=inventory.filter(x=>x.content_only_opportunity).length.toLocaleString();
+ document.getElementById('onpage-m-content-only').textContent=Number(summary.body_only_keyword_count??inventory.filter(x=>x.content_only_opportunity).length).toLocaleString();
  const inventoryRows=inventory.map(item=>{
   const sampleUrls=(item.page_urls||[]).map(url=>'<div class="hint" style="overflow-wrap:anywhere"><a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(url)+'</a></div>').join('');
   return '<tr><td><b>'+esc(item.keyword)+'</b><div class="hint">'+esc(item.type||'')+'</div></td>'+
@@ -1625,7 +1625,7 @@ function onPageDraftText(page){
   'PAGE URL: '+page.url,
   'FOCUS KEYWORD / TOPIC: '+(d.focus_keyword||''),
   'SECONDARY KEYWORD IDEAS: '+(d.secondary_keywords||[]).join(', '),
-  'EXISTING KEYWORDS ON THIS PAGE:\\n'+((page.existing_keywords||[]).map(x=>x.keyword+' ('+x.occurrences+' occurrences; '+(x.placements||[]).join(', ')+')')).join(' | '),
+  'EXISTING KEYWORDS ON THIS PAGE:\n'+((page.existing_keywords||[]).map(x=>x.keyword+' ('+x.occurrences+' occurrences; '+(x.placements||[]).join(', ')+')')).join(' | '),
   'KEYWORD OPPORTUNITIES:\n'+((d.keyword_research||{}).suggestions||[]).map((x,i)=>(i+1)+'. '+x.keyword+' | '+x.group+' | '+x.intent+' | '+x.relevance_label+' | '+x.source).join('\n'),
   'KEYWORD MARKET: '+((d.keyword_research||{}).country||'in')+' / '+((d.keyword_research||{}).language||'en'),
   'SEARCH INTENT: '+(d.search_intent||''),
