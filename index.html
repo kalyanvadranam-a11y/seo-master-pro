@@ -1674,13 +1674,13 @@ function exportOnPageKeywordInventoryCsv(){
  if(!onPageSeoData||!Array.isArray(onPageSeoData.existing_keyword_inventory)||!onPageSeoData.existing_keyword_inventory.length){
   document.getElementById('onpage-status').textContent='Analyze a website first to build the keyword inventory.';return;
  }
- const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\\r?\\n/g,' ')+'"';
+ const cell=value=>'"'+String(value??'').replace(/"/g,'""').replace(/\r?\n/g,' ')+'"';
  const rows=[['Keyword','Type','Total occurrences','Pages containing keyword','Placements','Pages in title','Pages in headings','Body-only opportunity','Example page URLs']];
  onPageSeoData.existing_keyword_inventory.forEach(item=>rows.push([
   item.keyword,item.type,item.total_occurrences,item.pages_count,(item.placements||[]).join(' | '),
   item.title_pages,item.heading_pages,item.content_only_opportunity?'Yes':'No',(item.page_urls||[]).join(' | ')
  ]));
- download('\\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\\r\\n'),'existing-website-keyword-inventory.csv','text/csv;charset=utf-8;');
+ download('\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\r\n'),'existing-website-keyword-inventory.csv','text/csv;charset=utf-8;');
  document.getElementById('onpage-status').textContent='Downloaded '+onPageSeoData.existing_keyword_inventory.length+' existing website keyword terms and phrases.';
 }
 
