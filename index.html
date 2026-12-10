@@ -185,22 +185,34 @@
 <div class="notice"><b>Important:</b> This is an availability monitor, not a visitor generator. HEAD checks are not genuine page views and do not create real visitors or advertising impressions. Keep checks limited to websites you own or are authorized to monitor.</div>
 </section>
 <section id="backlinkaudit" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">BACKLINK PLACEMENT VERIFICATION</div><div class="h1">Backlink Audit</div><div class="sub">Upload your submission log. The tool opens each submitted page, identifies its page type, and checks whether it links to your target website.</div></div><span class="pill green">Live page checks</span></div>
+<div class="pagehead"><div><div class="eyebrow">DOMAIN BACKLINK ANALYSIS</div><div class="h1">Backlink Audit</div><div class="sub">Paste any public website URL to analyze its backlink profile, referring domains, linked domains and link-authority signals. No file is required.</div></div><span class="pill green">URL-first analysis</span></div>
 <div class="card">
- <div class="paneltitle">Upload your backlink sheet</div>
- <div class="sub">Supports backlink exports and simple submission logs with columns such as “Date” and “Submitted Link”.</div>
+ <div class="paneltitle">Analyze a website's backlinks</div>
+ <div class="sub">Enter a website domain. The tool checks the free public Common Crawl link graph and displays the backlink data available for that domain.</div>
  <div class="formrow">
-  <input id="backlink-audit-site" class="field grow" type="url" placeholder="Target website, e.g. https://lamentora.in/">
+  <input id="backlink-audit-site" class="field grow" type="url" placeholder="https://iskalyanjobs.com" autocomplete="url">
+  <select id="backlink-audit-limit" class="field" aria-label="Number of backlink domains"><option value="50">Top 50 domains</option><option value="100" selected>Top 100 domains</option><option value="250">Top 250 domains</option><option value="500">Top 500 domains</option><option value="1000">Top 1,000 domains</option></select>
  </div>
+ <div class="formrow">
+  <button id="backlink-audit-scan-button" class="btn" onclick="runBacklinkDomainAudit()">Analyze website backlinks</button>
+  <button class="btn secondary" onclick="clearBacklinkDomainAudit()">Clear</button>
+ </div>
+ <div class="hint">You can analyze your own website or a competitor's public domain. The free source reports referring domains observed in periodic Common Crawl snapshots. It does not expose every individual hyperlink or exact page-level backlink record.</div>
+ <div class="status" id="backlink-domain-audit-status" aria-live="polite"></div>
+</div>
+<div id="backlink-domain-audit-results" class="hidden" style="margin-top:16px"></div>
+<details class="card" style="margin-top:16px">
+ <summary style="cursor:pointer;font-weight:750">Import an existing backlink report (optional)</summary>
+ <div class="sub" style="margin-top:10px">Use this only when you already have a CSV, Excel, PDF or submission log and want to verify each source page and whether it links to your target website.</div>
  <div class="upload-row">
   <input id="backlink-audit-file" class="file-field grow" type="file" accept=".csv,.tsv,.txt,.xlsx,.docx,.pdf">
-  <button id="backlink-audit-button" class="btn" onclick="analyzeBacklinkFile()">Open and verify submitted links</button>
+  <button id="backlink-audit-button" class="btn secondary" onclick="analyzeBacklinkFile()">Analyze uploaded report</button>
  </div>
- <div class="hint">Enter the website that should receive the backlinks. If the sheet contains repeated target URLs in other cells, the tool can suggest that target automatically. “Submitted Link” is treated as the page to open and inspect. Maximum file size: 10 MB.</div>
+ <div class="hint">Maximum file size: 10 MB. The website URL above will be used as the target website for the uploaded report.</div>
  <div class="status" id="backlink-audit-status" aria-live="polite"></div>
-</div>
-<div id="backlink-audit-results" class="hidden" style="margin-top:16px"></div>
-<div class="notice"><b>Important:</b> YES means the target link is currently present in the source page HTML; NO means it was not found. This checks whether the backlink is live, not whether a publisher has manually approved it. To show actual referral traffic per link, upload a GA4 export containing Page referrer plus Views and/or Sessions. A backlink URL by itself cannot reveal visitor counts.</div>
+ <div id="backlink-audit-results" class="hidden" style="margin-top:16px"></div>
+</details>
+<div class="notice"><b>Counting note:</b> The public free source can report referring-domain counts. A referring domain is a website/domain that links to the target; it is not the same as the total number of individual backlinks. Exact individual backlink totals, source-page URLs, anchor text and follow/nofollow status require a page-level link index or data from a verified search-console account. No missing link data is replaced with invented counts.</div>
 </section>
 <section id="linkbuilding" class="page hidden">
 <div class="pagehead"><div><div class="eyebrow">BACKLINK RESEARCH</div><div class="h1">Backlink Finder</div><div class="sub">Explore backlink profiles, referring domains and competitor link gaps, then discover new link-building opportunities.</div></div><span class="pill green">Free public-data explorer</span></div>
@@ -750,8 +762,8 @@ function backlinkExplorerTable(rows,kind){
    return '<tr><td>'+(index+1)+'</td><td><a href="'+esc(backlinkDomainUrl(domain))+'" target="_blank" rel="noopener noreferrer"><b>'+esc(domain)+'</b></a></td>'+scoreCells+'<td>'+esc(item.last_seen||'Not reported')+'</td></tr>';
   }).join('')+'</tbody></table></div>';
 }
-function renderBacklinkExplorer(data){
- const box=document.getElementById('backlink-explorer-results');
+function renderBacklinkExplorer(data,targetId='backlink-explorer-results'){
+ const box=document.getElementById(targetId);
  const o=data.overview||{};
  const metrics=[
   ['OpenPageScore',backlinkScore(o.openpage_score)],
@@ -825,6 +837,43 @@ function clearBacklinkExplorer(){
  document.getElementById('backlink-explorer-status').textContent='';
  backlinkExplorerData=null;
 }
+
+async function runBacklinkDomainAudit(){
+ const input=document.getElementById('backlink-audit-site');
+ const status=document.getElementById('backlink-domain-audit-status');
+ const button=document.getElementById('backlink-audit-scan-button');
+ const url=input.value.trim();
+ if(!url){status.textContent='Paste the website URL first.';input.focus();return;}
+ let parsed;try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
+ if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
+ button.disabled=true;button.textContent='Analyzing backlinks…';
+ status.textContent='Checking the public backlink graph and loading referring-domain data…';
+ const result=document.getElementById('backlink-domain-audit-results');
+ result.classList.add('hidden');result.innerHTML='';
+ try{
+  const params=new URLSearchParams({url:parsed.toString(),limit:document.getElementById('backlink-audit-limit').value});
+  const response=await fetch('/api/backlinks/explorer?'+params.toString(),{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Backlink audit could not be completed.');
+  backlinkExplorerData=data;
+  renderBacklinkExplorer(data,'backlink-domain-audit-results');
+  const refs=Number(data.referring_domains_total??(data.referring_domains||[]).length);
+  status.textContent='Backlink profile loaded for '+data.target+'. '+(Number.isFinite(refs)?refs.toLocaleString()+' referring domains reported.':'Referring-domain data loaded.')+' Individual backlink totals are not provided by this free data source.';
+ }catch(error){
+  status.textContent=error.message||'Backlink audit failed.';
+  result.innerHTML='<div class="notice">'+esc(error.message||'Backlink audit failed.')+'</div>';
+  result.classList.remove('hidden');
+ }finally{
+  button.disabled=false;button.textContent='Analyze website backlinks';
+ }
+}
+function clearBacklinkDomainAudit(){
+ document.getElementById('backlink-audit-site').value='';
+ document.getElementById('backlink-domain-audit-results').classList.add('hidden');
+ document.getElementById('backlink-domain-audit-status').textContent='';
+ backlinkExplorerData=null;
+}
+
 function exportBacklinkExplorer(kind){
  if(!backlinkExplorerData)return;
  const data=backlinkExplorerData;
