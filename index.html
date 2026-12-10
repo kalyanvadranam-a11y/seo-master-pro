@@ -203,8 +203,33 @@
 <div class="notice"><b>Important:</b> YES means the target link is currently present in the source page HTML; NO means it was not found. This checks whether the backlink is live, not whether a publisher has manually approved it. To show actual referral traffic per link, upload a GA4 export containing Page referrer plus Views and/or Sessions. A backlink URL by itself cannot reveal visitor counts.</div>
 </section>
 <section id="linkbuilding" class="page hidden">
-<div class="pagehead"><div><div class="eyebrow">BACKLINK RESEARCH</div><div class="h1">Backlink Finder</div><div class="sub">Find places where you can submit original articles, PDFs, images, bookmarks, business listings and professional profiles. Paste your website once to get a niche-aware shortlist, then generate more opportunities.</div></div><span class="pill green">Free submission finder</span></div>
-<div class="card">
+<div class="pagehead"><div><div class="eyebrow">BACKLINK RESEARCH</div><div class="h1">Backlink Finder</div><div class="sub">Explore backlink profiles, referring domains and competitor link gaps, then discover new link-building opportunities.</div></div><span class="pill green">Free public-data explorer</span></div>
+<div class="card" id="backlink-profile-explorer">
+ <div class="eyebrow">SITE EXPLORER</div>
+ <div class="paneltitle">Backlink Profile Explorer</div>
+ <div class="sub">Analyze any public website domain. Compare its referring domains and link authority signals with competitors.</div>
+ <div class="paneltitle" style="margin-top:16px">Website to analyze</div>
+ <div class="formrow"><input id="backlink-explorer-domain" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"><select id="backlink-explorer-limit" class="field" aria-label="Backlink domain rows"><option value="50">Top 50 domains</option><option value="100" selected>Top 100 domains</option><option value="250">Top 250 domains</option><option value="500">Top 500 domains</option><option value="1000">Top 1,000 domains</option></select></div>
+ <div class="paneltitle" style="margin-top:16px">Competitor domains (optional, up to three)</div>
+ <div class="formrow"><textarea id="backlink-explorer-competitors" class="field grow" rows="2" placeholder="https://competitor1.com&#10;https://competitor2.com"></textarea></div>
+ <div class="hint">Use one competitor domain per line. The explorer compares public domain-level link data and identifies referring domains linking to competitors but not to your target domain.</div>
+ <div class="formrow"><button id="backlink-explorer-run" class="btn" onclick="runBacklinkExplorer()">Analyze backlink profile</button><button class="btn secondary" onclick="clearBacklinkExplorer()">Clear</button></div>
+ <div class="status" id="backlink-explorer-status" aria-live="polite"></div>
+</div>
+<div id="backlink-explorer-results" class="hidden" style="margin-top:15px"></div>
+<div class="card" style="margin-top:15px" id="bing-backlink-connection">
+ <div class="eyebrow">VERIFIED WEBSITE DATA</div>
+ <div class="paneltitle">Detailed backlinks with Bing Webmaster Tools</div>
+ <div class="sub">For a website you own and have verified in Bing Webmaster Tools, scan actual linking page URLs, destination pages and anchor text.</div>
+ <div class="formrow"><input id="bing-backlink-site" class="field grow" type="url" placeholder="Your verified website, e.g. https://iskalyanjobs.com"></div>
+ <div class="formrow"><input id="bing-backlink-key" class="field grow" type="password" autocomplete="off" placeholder="Bing Webmaster API key"></div>
+ <div class="formrow"><button id="bing-backlink-run" class="btn" onclick="runBingBacklinkScan()">Scan verified website backlinks</button><button class="btn secondary" onclick="clearBingBacklinkResults()">Clear results</button></div>
+ <div class="hint">The key is sent to the server over HTTPS for this scan and is not written to the SEO Master Pro database. This source only returns detailed backlink data for sites verified in the Bing account belonging to that API key.</div>
+ <div class="status" id="bing-backlink-status" aria-live="polite"></div>
+</div>
+<div id="bing-backlink-results" class="hidden" style="margin-top:15px"></div>
+<div class="notice"><b>Data source and limits:</b> Public-domain analysis uses OpenPageScore / Common Crawl. It reports domain-to-domain relationships and quarterly snapshots, not every individual backlink, source page, anchor text, dofollow/nofollow status or daily new/lost links. For page-level details on your own verified property, use the Bing scan above. These are free public data sources, not a copy of the commercial backlink indexes used by Ahrefs, Semrush or Ubersuggest.</div>
+<div class="card" style="margin-top:18px">
  <div class="paneltitle">1. Enter your website</div>
  <div class="formrow"><input id="direct-backlink-url" class="field grow" type="url" placeholder="https://yourwebsite.com" autocomplete="url"></div>
  <div class="paneltitle" style="margin-top:18px">2. Choose what to find</div>
@@ -701,6 +726,177 @@ function exportBacklinkAudit(){
  const csv=[headers,...values].map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
  download(csv,'backlink-audit-report.csv','text/csv;charset=utf-8;');
 }
+
+let backlinkExplorerData=null,bingBacklinkScanData=null;
+function backlinkFmt(value,digits=1){
+ if(value===null||value===undefined||value==='')return '—';
+ const number=Number(value);
+ return Number.isFinite(number)?number.toLocaleString(undefined,{maximumFractionDigits:digits}):String(value);
+}
+function backlinkScore(value){return value===null||value===undefined?'—':backlinkFmt(value,1)+'/100';}
+function backlinkDomainUrl(domain){return 'https://'+encodeURIComponent(String(domain||'').replace(/^https?:\/\//i,'').replace(/\/.*$/,''))+'/';}
+function backlinkExplorerTable(rows,kind){
+ const items=Array.isArray(rows)?rows:[];
+ if(!items.length)return '<div class="empty">No rows were returned for this section in the selected public crawl data.</div>';
+ const isGap=kind==='gap';
+ return '<div class="tablewrap"><table style="min-width:760px"><thead><tr><th>#</th><th>'+ (isGap?'Referring domain':'Domain') +'</th>'+
+  (isGap?'<th>Competitors linked</th>':'<th>OpenPageScore</th><th>PageRank</th><th>Crawl Priority</th>')+
+  '<th>Last seen</th></tr></thead><tbody>'+
+  items.map((item,index)=>{
+   const domain=String(item.domain||'');
+   const scoreCells=isGap
+    ?'<td>'+backlinkFmt(item.count,0)+' · '+esc((item.links_to||[]).join(', ')||'Competitor link source')+'</td>'
+    :'<td>'+backlinkFmt(item.openpage_score)+'</td><td>'+backlinkFmt(item.pagerank_score)+'</td><td>'+backlinkFmt(item.crawl_priority)+'</td>';
+   return '<tr><td>'+(index+1)+'</td><td><a href="'+esc(backlinkDomainUrl(domain))+'" target="_blank" rel="noopener noreferrer"><b>'+esc(domain)+'</b></a></td>'+scoreCells+'<td>'+esc(item.last_seen||'Not reported')+'</td></tr>';
+  }).join('')+'</tbody></table></div>';
+}
+function renderBacklinkExplorer(data){
+ const box=document.getElementById('backlink-explorer-results');
+ const o=data.overview||{};
+ const metrics=[
+  ['OpenPageScore',backlinkScore(o.openpage_score)],
+  ['PageRank Score',backlinkScore(o.pagerank_score)],
+  ['Crawl Priority',backlinkScore(o.crawl_priority)],
+  ['Referring domains · latest release',backlinkFmt(o.referring_domains_latest_release,0)],
+  ['Referring domains · 12-month list',backlinkFmt(o.referring_domains_12_months,0)],
+  ['Linked domains · latest release',backlinkFmt(o.linked_domains_latest_release,0)],
+  ['Linked domains · 12-month list',backlinkFmt(o.linked_domains_12_months,0)],
+  ['Hosts / subdomains',backlinkFmt(o.hosts,0)]
+ ];
+ const cards='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin-bottom:15px">'+
+  metrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const crawl=o.common_crawl_crawled===true?'Pages observed in latest Common Crawl graph':o.common_crawl_crawled===false?'No outgoing-page crawl signal in latest graph':'Crawl status not confirmed';
+ const profile=o.link_profile&&o.link_profile.label?o.link_profile.label+' (experimental)':'Not available';
+ const coverage='<div class="backlink-help"><b>Target:</b> '+esc(data.target||'')+
+  ' · <b>Dataset:</b> '+esc(data.data_release||'not reported')+
+  ' · <b>12-month releases present:</b> '+esc(backlinkFmt(o.releases_present,0))+'/'+esc(backlinkFmt(o.releases_averaged,0))+
+  '<br><b>Common Crawl:</b> '+esc(crawl)+' · <b>Link profile:</b> '+esc(profile)+
+  (o.global_rank?'<br><b>OpenPageScore global position:</b> '+esc(backlinkFmt(o.global_rank,0))+' of '+esc(backlinkFmt(o.global_domains_ranked,0)):'')+
+  '<br><b>Source:</b> <a href="'+esc(data.source_url||'https://openpagescore.com/')+'" target="_blank" rel="noopener noreferrer">OpenPageScore / Common Crawl ↗</a></div>';
+ const incoming='<div class="card" style="margin-top:15px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div class="paneltitle">Referring domains</div><div class="sub">Domains observed linking to this website across the latest four quarterly releases.</div></div><button class="btn secondary small" onclick="exportBacklinkExplorer(\'inbound\')">Export referring domains CSV</button></div>'+
+  backlinkExplorerTable(data.referring_domains,'inbound')+'</div>';
+ const outgoing='<div class="card" style="margin-top:15px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div class="paneltitle">Linked / outgoing domains</div><div class="sub">Other domains this website links to in the same public domain graph.</div></div><button class="btn secondary small" onclick="exportBacklinkExplorer(\'outbound\')">Export outgoing domains CSV</button></div>'+
+  backlinkExplorerTable(data.outgoing_domains,'outbound')+'</div>';
+ let comparison='';
+ if((data.competitors||[]).length){
+  const compRows=Array.isArray(data.competitor_metrics)?data.competitor_metrics:[];
+  comparison='<div class="card" style="margin-top:15px"><div class="paneltitle">Competitor backlink authority comparison</div><div class="sub">Public domain-level authority signals for the target and the competitor domains.</div>'+
+   (data.competitor_error?'<div class="notice">'+esc(data.competitor_error)+'</div>':'')+
+   '<div class="tablewrap"><table><thead><tr><th>Website</th><th>OpenPageScore</th><th>PageRank</th><th>Crawl Priority</th><th>Referring domains · latest</th><th>Linked domains · latest</th><th>Graph status</th></tr></thead><tbody>'+
+   compRows.map(item=>'<tr><td><b>'+esc(item.domain||item.query||'Unknown')+'</b></td><td>'+backlinkFmt(item.openpage_score)+'</td><td>'+backlinkFmt(item.pagerank_score)+'</td><td>'+backlinkFmt(item.crawl_priority)+'</td><td>'+backlinkFmt(item.domains_in,0)+'</td><td>'+backlinkFmt(item.domains_out,0)+'</td><td>'+esc(item.status||'Not reported')+'</td></tr>').join('')+
+   '</tbody></table></div></div>';
+ }
+ let gap='';
+ if((data.competitors||[]).length){
+  gap='<div class="card" style="margin-top:15px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div class="paneltitle">Competitor backlink gaps</div><div class="sub">Domains found linking to one or more competitors but not to the target website.</div></div><button class="btn secondary small" onclick="exportBacklinkExplorer(\'gap\')">Export link-gap CSV</button></div>'+
+   (data.link_gap_error?'<div class="notice">'+esc(data.link_gap_error)+'</div>':'')+
+   backlinkExplorerTable(data.link_gap,'gap')+
+   (data.skipped_competitors&&data.skipped_competitors.length?'<div class="hint">Competitors not found in the graph: '+esc(data.skipped_competitors.join(', '))+'</div>':'')+'</div>';
+ }
+ box.innerHTML=cards+coverage+incoming+outgoing+comparison+gap+
+  '<div class="notice" style="margin-top:15px"><b>Interpretation:</b> '+esc(data.note||'Public domain-level link data only.')+' A high score is not a Google metric or a guarantee of ranking performance. Review relevance and editorial quality before outreach.</div>';
+ box.classList.remove('hidden');
+}
+async function runBacklinkExplorer(){
+ const input=document.getElementById('backlink-explorer-domain');
+ const status=document.getElementById('backlink-explorer-status');
+ const button=document.getElementById('backlink-explorer-run');
+ const url=input.value.trim();
+ if(!url){status.textContent='Enter a website URL first.';input.focus();return;}
+ let parsed;try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
+ if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
+ const competitors=(document.getElementById('backlink-explorer-competitors').value||'').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
+ if(competitors.length>3){status.textContent='Enter no more than three competitors.';return;}
+ button.disabled=true;button.textContent='Analyzing…';status.textContent='Loading referring-domain lists and public link signals…';
+ const result=document.getElementById('backlink-explorer-results');result.classList.add('hidden');
+ try{
+  const params=new URLSearchParams({url:parsed.toString(),limit:document.getElementById('backlink-explorer-limit').value,competitors:competitors.join(',')});
+  const response=await fetch('/api/backlinks/explorer?'+params.toString(),{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Backlink profile could not be loaded.');
+  backlinkExplorerData=data;renderBacklinkExplorer(data);
+  status.textContent='Analysis complete for '+data.target+'. Loaded '+(data.referring_domains||[]).length+' referring-domain rows and '+(data.outgoing_domains||[]).length+' outgoing-domain rows.';
+ }catch(error){status.textContent=error.message||'Backlink analysis failed.';result.innerHTML='<div class="notice">'+esc(error.message||'Backlink analysis failed.')+'</div>';result.classList.remove('hidden');}
+ finally{button.disabled=false;button.textContent='Analyze backlink profile';}
+}
+function clearBacklinkExplorer(){
+ ['backlink-explorer-domain','backlink-explorer-competitors'].forEach(id=>document.getElementById(id).value='');
+ document.getElementById('backlink-explorer-results').classList.add('hidden');
+ document.getElementById('backlink-explorer-status').textContent='';
+ backlinkExplorerData=null;
+}
+function exportBacklinkExplorer(kind){
+ if(!backlinkExplorerData)return;
+ const data=backlinkExplorerData;
+ let rows=[],filename='backlink-report.csv';
+ if(kind==='inbound'){
+  rows=[['Referring domain','OpenPageScore','PageRank Score','Crawl Priority','Last seen']];
+  (data.referring_domains||[]).forEach(x=>rows.push([x.domain,x.openpage_score,x.pagerank_score,x.crawl_priority,x.last_seen]));
+  filename='referring-domains.csv';
+ }else if(kind==='outbound'){
+  rows=[['Linked domain','OpenPageScore','PageRank Score','Crawl Priority','Last seen']];
+  (data.outgoing_domains||[]).forEach(x=>rows.push([x.domain,x.openpage_score,x.pagerank_score,x.crawl_priority,x.last_seen]));
+  filename='linked-domains.csv';
+ }else{
+  rows=[['Link-gap domain','Competitor matches','Links to competitors','OpenPageScore','PageRank Score','Crawl Priority','Last seen']];
+  (data.link_gap||[]).forEach(x=>rows.push([x.domain,x.count,(x.links_to||[]).join('; '),x.openpage_score,x.pagerank_score,x.crawl_priority,x.last_seen]));
+  filename='competitor-backlink-gap.csv';
+ }
+ const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ download(csv,filename,'text/csv;charset=utf-8;');
+}
+async function runBingBacklinkScan(){
+ const site=document.getElementById('bing-backlink-site').value.trim();
+ const key=document.getElementById('bing-backlink-key').value.trim();
+ const status=document.getElementById('bing-backlink-status');
+ const button=document.getElementById('bing-backlink-run');
+ if(!site){status.textContent='Enter your verified Bing website URL.';return;}
+ if(!key){status.textContent='Enter your Bing Webmaster API key.';return;}
+ button.disabled=true;button.textContent='Scanning…';status.textContent='Checking the verified Bing property and reading backlink details…';
+ const result=document.getElementById('bing-backlink-results');result.classList.add('hidden');
+ const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+ try{
+  const response=await fetch('/api/backlinks/bing/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site_url:site,api_key:key,client_date:date,client_month:date.slice(0,7)})});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||'Bing backlink scan failed.');
+  bingBacklinkScanData=data;renderBingBacklinkScan(data);
+  status.textContent=data.message||'Bing backlink scan completed.';
+ }catch(error){status.textContent=error.message||'Bing backlink scan failed.';result.innerHTML='<div class="notice">'+esc(error.message||'Bing backlink scan failed.')+'</div>';result.classList.remove('hidden');}
+ finally{button.disabled=false;button.textContent='Scan verified website backlinks';}
+}
+function renderBingBacklinkScan(data){
+ const rows=Array.isArray(data.rows)?data.rows:[];
+ const metricItems=[
+  ['Bing-reported inbound link count',backlinkFmt(data.total_backlinks,0)],
+  ['Linking page records returned',backlinkFmt(data.referring_pages_returned,0)],
+  ['Unique referring domains returned',backlinkFmt(data.referring_domains_returned,0)],
+  ['Target pages checked',backlinkFmt(data.target_pages_scanned_for_details,0)],
+  ['New links since last complete scan',data.new_since_previous===null||data.new_since_previous===undefined?'Baseline / unavailable':backlinkFmt(data.new_since_previous,0)],
+  ['Lost links since last complete scan',data.lost_since_previous===null||data.lost_since_previous===undefined?'Not available':backlinkFmt(data.lost_since_previous,0)]
+ ];
+ const cards='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">'+metricItems.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const table=rows.length?'<div class="card" style="margin-top:15px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div class="paneltitle">Page-level backlinks returned by Bing</div><div class="sub">Source page, destination page and anchor text reported by Bing Webmaster Tools.</div></div><button class="btn secondary small" onclick="exportBingBacklinkRows()">Export page-level backlinks CSV</button></div><div class="tablewrap"><table style="min-width:800px"><thead><tr><th>#</th><th>Linking page</th><th>Your page</th><th>Anchor text</th></tr></thead><tbody>'+
+  rows.map((x,i)=>'<tr><td>'+(i+1)+'</td><td><a href="'+esc(x.source_url||'#')+'" target="_blank" rel="noopener noreferrer">'+esc(x.source_domain||x.source_url||'Not provided')+'</a><div class="backlink-meta">'+esc(x.source_url||'')+'</div></td><td><a href="'+esc(x.target_url||'#')+'" target="_blank" rel="noopener noreferrer">'+esc(x.target_url||'Not provided')+'</a></td><td>'+esc(x.anchor_text||'Image / empty anchor / not supplied')+'</td></tr>').join('')+
+  '</tbody></table></div></div>':'<div class="empty">Bing returned no page-level backlink rows for this scan. The overview count may still be available; check the verified property and scan coverage.</div>';
+ document.getElementById('bing-backlink-results').innerHTML=cards+
+  '<div class="backlink-help" style="margin-top:12px"><b>Verified property:</b> '+esc(data.verified_site||data.site||'')+' · <b>Source:</b> Bing Webmaster Tools API · <b>Detail coverage:</b> '+(data.details_complete?'Complete within the app scan limits':'Partial; missing-link totals are withheld')+
+  '<br>'+esc(data.message||'')+'</div>'+table;
+ document.getElementById('bing-backlink-results').classList.remove('hidden');
+}
+function exportBingBacklinkRows(){
+ if(!bingBacklinkScanData)return;
+ const rows=[['Source URL','Source domain','Target URL','Anchor text'],...(bingBacklinkScanData.rows||[]).map(x=>[x.source_url,x.source_domain,x.target_url,x.anchor_text])];
+ const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ download(csv,'bing-page-level-backlinks.csv','text/csv;charset=utf-8;');
+}
+function clearBingBacklinkResults(){
+ document.getElementById('bing-backlink-site').value='';
+ document.getElementById('bing-backlink-key').value='';
+ document.getElementById('bing-backlink-results').classList.add('hidden');
+ document.getElementById('bing-backlink-status').textContent='';
+ bingBacklinkScanData=null;
+}
+
 let directBacklinkResults=[],directBacklinkQuery='',directBacklinkTarget='',directBacklinkMode='free',directBacklinkUrl='',directBacklinkOffset=0,directBacklinkHasMore=false,directBacklinkBatch=0,directBacklinkFreeLoaded=false;
 function updateBacklinkFinderMode(){
  const mode=document.getElementById('backlink-finder-mode').value;
