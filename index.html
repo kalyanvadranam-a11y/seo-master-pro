@@ -199,12 +199,22 @@
  </div>
  <div class="hint">You can analyze your own website or a competitor's public domain. The free source reports referring domains observed in periodic Common Crawl snapshots. It does not expose every individual hyperlink or exact page-level backlink record.</div>
  <div class="status" id="backlink-domain-audit-status" aria-live="polite"></div>
- <div class="formrow">
-  <button id="backlink-audit-daily-button" class="btn secondary" onclick="runDailyBacklinkTracker()">Check daily new/lost backlinks — DataForSEO (paid)</button>
+ <div class="card" style="margin-top:16px" id="free-backlink-monitor">
+  <div class="eyebrow">FREE BACKLINK MONITOR</div>
+  <div class="paneltitle">Compare backlink snapshots — Crawly Free API</div>
+  <div class="sub">Use the free Crawly API key to compare the backlink profile for any public website, including competitors. No DataForSEO payment or paid balance is used.</div>
+  <div class="formrow" style="margin-top:12px">
+   <a class="btn secondary" href="https://www.getcrawly.com/api" target="_blank" rel="noopener noreferrer">Get free API key — no credit card</a>
+  </div>
+  <div class="hint">Crawly advertises 100 free API requests per day. Paste the generated key below. Your key is sent securely for the scan and is not saved by SEO Master Pro.</div>
+  <div class="formrow"><input id="backlink-crawly-key" class="field grow" type="password" autocomplete="off" placeholder="Crawly free API key"></div>
+  <div class="formrow">
+   <button id="backlink-audit-daily-button" class="btn secondary" onclick="runFreeBacklinkSnapshotTracker()">Scan free backlink snapshot</button>
+  </div>
+  <div class="hint">The first scan creates a baseline in this browser. Later scans compare the reported link counts and referring domains with the previous scan. This is an observed snapshot difference, not proof that a link was created or removed today; the provider does not supply daily link timestamps. The comparison baseline is stored in this browser only.</div>
+  <div class="status" id="backlink-audit-daily-status" aria-live="polite"></div>
+  <div id="backlink-audit-daily-results" class="hidden" style="margin-top:16px"></div>
  </div>
- <div class="hint">Optional paid check: retrieves daily new and lost backlink totals plus referring-domain changes for the last 30 days. It uses your DataForSEO account and may incur a charge; the returned API cost is shown in the report. Credentials stay on the server.</div>
- <div class="status" id="backlink-audit-daily-status" aria-live="polite"></div>
- <div id="backlink-audit-daily-results" class="hidden" style="margin-top:16px"></div>
 </div>
 <div id="backlink-domain-audit-results" class="hidden" style="margin-top:16px"></div>
 <details class="card" style="margin-top:16px">
@@ -884,66 +894,78 @@ function clearBacklinkDomainAudit(){
 }
 
 let dailyBacklinkAuditData=null;
-async function runDailyBacklinkTracker(){
+let crawlyBacklinkScanData=null;
+async function runFreeBacklinkSnapshotTracker(){
  const input=document.getElementById('backlink-audit-site');
+ const keyInput=document.getElementById('backlink-crawly-key');
  const status=document.getElementById('backlink-audit-daily-status');
  const button=document.getElementById('backlink-audit-daily-button');
  const result=document.getElementById('backlink-audit-daily-results');
- const url=input.value.trim();
- if(!url){status.textContent='Paste the website URL first.';input.focus();return;}
+ const url=input.value.trim(),apiKey=keyInput.value.trim();
+ if(!url){status.textContent='Paste the website URL in the main Backlink Audit field first.';input.focus();return;}
+ if(!apiKey){status.textContent='Generate your free Crawly key using the link above, then paste it here.';keyInput.focus();return;}
  let parsed;try{parsed=new URL(url.includes('://')?url:'https://'+url);}catch(_){status.textContent='Enter a valid public website URL.';return;}
  if(!['http:','https:'].includes(parsed.protocol)||!parsed.hostname.includes('.')){status.textContent='Enter a valid public website URL.';return;}
- const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
- const dateParts=Object.fromEntries(parts.map(x=>[x.type,x.value]));
- const today=dateParts.year+'-'+dateParts.month+'-'+dateParts.day;
- button.disabled=true;button.textContent='Loading daily backlink data…';
- status.textContent='Requesting daily new/lost backlink data from DataForSEO…';
+ const domain=parsed.hostname.toLowerCase().replace(/^www\./,'');
+ const snapshotKey='seo-master-pro:crawly-backlink-snapshot:v1:'+domain;
+ let previousSnapshot=[];
+ try{
+  const saved=JSON.parse(localStorage.getItem(snapshotKey)||'null');
+  if(saved&&saved.domain===domain&&Array.isArray(saved.snapshot))previousSnapshot=saved.snapshot;
+ }catch(_){previousSnapshot=[];}
+ button.disabled=true;button.textContent='Scanning free backlink index…';
+ status.textContent='Fetching the free Crawly backlink snapshot. No DataForSEO request will be made.';
  result.classList.add('hidden');result.innerHTML='';
  try{
-  const response=await fetch('/api/backlinks/dataforseo/daily',{
+  const response=await fetch('/api/backlinks/crawly/scan',{
    method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({site_url:parsed.toString(),client_date:today})
+   body:JSON.stringify({site_url:parsed.toString(),api_key:apiKey,previous_snapshot:previousSnapshot})
   });
   const data=await response.json();
-  if(!response.ok)throw new Error(data.detail||'Daily backlink tracking failed.');
-  dailyBacklinkAuditData=data;renderDailyBacklinkTracker(data);
-  status.textContent=data.today_available
-   ? 'Daily backlink data loaded for '+data.target+' ('+today+').'
-   : '30-day history loaded. DataForSEO has not returned a record for today yet.';
+  if(!response.ok)throw new Error(data.detail||'The free backlink scan failed.');
+  crawlyBacklinkScanData=data;
+  let storageWarning='';
+  try{localStorage.setItem(snapshotKey,JSON.stringify({domain:domain,saved_at:data.scanned_at_utc,snapshot:data.snapshot||[]}));}
+  catch(_){storageWarning=' Browser storage could not save this baseline, so later scans may not be comparable.';}
+  renderFreeBacklinkSnapshot(data);
+  status.textContent=(data.is_baseline
+   ? 'First scan complete. Baseline saved in this browser. Scan again later to compare changes.'
+   : 'Free scan complete. Counts are compared with your previous saved scan.')+storageWarning;
  }catch(error){
-  status.textContent=error.message||'Daily backlink tracking failed.';
-  result.innerHTML='<div class="notice">'+esc(error.message||'Daily backlink tracking failed.')+'</div>';
+  status.textContent=error.message||'The free backlink scan failed.';
+  result.innerHTML='<div class="notice">'+esc(error.message||'The free backlink scan failed.')+'</div>';
   result.classList.remove('hidden');
  }finally{
-  button.disabled=false;button.textContent='Check daily new/lost backlinks — DataForSEO (paid)';
+  button.disabled=false;button.textContent='Scan free backlink snapshot';
  }
 }
-function renderDailyBacklinkTracker(data){
+function renderFreeBacklinkSnapshot(data){
  const result=document.getElementById('backlink-audit-daily-results');
- const fmt=value=>value===null||value===undefined?'Not returned':Number(value).toLocaleString();
- const todayCards=[
-  ['New backlinks today',fmt(data.new_backlinks_today)],
-  ['Lost backlinks today',fmt(data.lost_backlinks_today)],
-  ['Net backlink change',fmt(data.net_backlinks_today)],
-  ['New referring domains',fmt(data.new_referring_domains_today)],
-  ['Lost referring domains',fmt(data.lost_referring_domains_today)]
+ const fmt=value=>value===null||value===undefined?'Baseline needed':Number(value).toLocaleString();
+ const metrics=[
+  ['Backlinks reported by Crawly',fmt(data.total_links)],
+  ['Referring domains',fmt(data.referring_domains)],
+  ['New referring domains since previous scan',fmt(data.new_referring_domains_since_previous_scan)],
+  ['Lost referring domains since previous scan',fmt(data.lost_referring_domains_since_previous_scan)],
+  ['Reported link-count increases',fmt(data.increased_links_reported_since_previous_scan)],
+  ['Reported link-count decreases',fmt(data.decreased_links_reported_since_previous_scan)]
  ];
- const cards='<div class="backlink-metrics">'+todayCards.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
- const rows=(data.daily_items||[]).slice().reverse().map(item=>
-  '<tr><td>'+esc(item.date||'—')+'</td><td>'+esc(fmt(item.new_backlinks))+'</td><td>'+esc(fmt(item.lost_backlinks))+'</td><td>'+esc(fmt(item.new_referring_domains))+'</td><td>'+esc(fmt(item.lost_referring_domains))+'</td><td>'+esc(fmt(Number(item.new_backlinks||0)-Number(item.lost_backlinks||0)))+'</td></tr>'
- ).join('');
- const table='<div class="card" style="margin-top:15px"><div class="paneltitle">Daily backlink changes — last 30 days</div><div class="tablewrap"><table style="min-width:760px"><thead><tr><th>Date (UTC)</th><th>New backlinks</th><th>Lost backlinks</th><th>New referring domains</th><th>Lost referring domains</th><th>Net change</th></tr></thead><tbody>'+(
-  rows||'<tr><td colspan="6" class="empty">No daily records were returned.</td></tr>'
- )+'</tbody></table></div></div>';
- const cost=data.cached?'Cached result — no new DataForSEO request was made.':
-  data.provider_cost_usd===null||data.provider_cost_usd===undefined?'DataForSEO did not return a cost value.':
-  'DataForSEO reported request cost: '+Number(data.provider_cost_usd).toFixed(5)+' USD.';
+ const cards='<div class="backlink-metrics">'+metrics.map(x=>'<div class="card"><div class="metric">'+esc(x[1])+'</div><div class="metriclabel">'+esc(x[0])+'</div></div>').join('')+'</div>';
+ const changed={};
+ (data.changes||[]).forEach(x=>{changed[x.source_domain]=x.change;});
+ const rows=(data.rows||[]).slice(0,100).map((x,i)=>{
+  const change=Object.prototype.hasOwnProperty.call(changed,x.source_domain)?changed[x.source_domain]:null;
+  const changeText=change===null?'—':(change>0?'+'+change:String(change));
+  return '<tr><td>'+(i+1)+'</td><td>'+esc(x.source_domain||'')+'</td><td>'+esc(fmt(x.link_count))+'</td><td>'+esc(changeText)+'</td></tr>';
+ }).join('');
+ const table='<div class="card" style="margin-top:15px"><div class="paneltitle">Top referring domains in the current snapshot</div><div class="tablewrap"><table style="min-width:620px"><thead><tr><th>#</th><th>Referring domain</th><th>Links reported</th><th>Change vs previous scan</th></tr></thead><tbody>'+
+  (rows||'<tr><td colspan="4" class="empty">Crawly returned no referring-domain rows for this website.</td></tr>')+
+  '</tbody></table></div></div>';
  const note='<div class="backlink-help" style="margin-top:12px"><b>Target:</b> '+esc(data.target||'')+
-  ' · <b>Provider:</b> '+esc(data.provider||'DataForSEO')+
-  ' · <b>History:</b> '+esc(data.date_from||'')+' to '+esc(data.date_to||'')+
-  '<br><b>Billing:</b> '+esc(cost)+
-  '<br>'+esc(data.timezone_note||'')+
-  '<br>'+esc(data.count_note||'')+'</div>';
+  ' · <b>Provider:</b> '+esc(data.provider||'Crawly Free API')+
+  ' · <b>Scanned:</b> '+esc(data.scanned_at_utc||'')+
+  '<br>'+esc(data.note||'')+
+  '<br><b>Billing:</b> Free Crawly API request; no DataForSEO request or charge was made.</div>';
  result.innerHTML=cards+table+note;
  result.classList.remove('hidden');
 }
