@@ -4892,7 +4892,31 @@ _FREE_BACKLINK_SEARCH_VARIANTS = {
         '"upload infographic" OR "share an image" website profile',
         '"curate articles" OR "save and share links" public platform',
         '"submit a company profile" OR "submit a website listing"',
-        '"industry blog" "contributor guidelines" OR "submit story"'
+        '"industry blog" "contributor guidelines" OR "submit story"',
+        '"submit a website" directory "add URL"',
+        '"suggest a site" web directory submission form',
+        '"add URL" "free directory" website listing',
+        '"submit blog" blog directory submission',
+        '"submit RSS feed" blog directory free',
+        '"free niche directory" submit website',
+        '"free resource directory" submit website',
+        '"submit a resource" website directory',
+        '"publish guest article" contributor submission form',
+        '"become a contributor" submit article website',
+        '"author guidelines" submit article external link',
+        '"content submission platform" publish article',
+        '"free article directory" author bio website',
+        '"free press release submission" website link',
+        '"submit infographic" directory website',
+        '"free photo sharing site" add website profile',
+        '"public profile" add website link free account',
+        '"startup directory" free profile submission',
+        '"company directory" add company website free',
+        '"business listing" submit company URL free',
+        '"blogger community" submit blog URL',
+        '"webmaster directory" submit website URL',
+        '"community resources" suggest website link',
+        '"industry links page" suggest website resource'
     ],
     "article": [
         '"free article submission sites" submit article website link',
@@ -5224,7 +5248,43 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
             '"employment news" "submit a story" OR "submit article"',
             '"internship portal" website directory submit listing',
             '"recruitment blog" contributor guidelines careers',
-            '"job search resources" suggest a website or portal'
+            '"job search resources" suggest a website or portal',
+            '"job portal directory submission" India free',
+            '"job search engine directory" submit job board',
+            '"job listing website" submit portal directory',
+            '"career portal" "add your website" directory',
+            '"employment website" "submit URL" directory',
+            '"recruitment agency directory" add website listing',
+            '"HR resources directory" submit recruitment website',
+            '"human resources blog" write for us careers',
+            '"job board" "list your site" recruitment directory',
+            '"job websites" "submit your site" jobs directory',
+            '"fresher job portal" directory listing submit',
+            '"internship website" directory add site',
+            '"graduate jobs" resource directory submit website',
+            '"career resources" "suggest a resource" jobs',
+            '"resume tips" "write for us" career blog',
+            '"interview tips" "contribute an article" blog',
+            '"salary guide" "guest post" careers website',
+            '"recruitment news" "submit article" contributor',
+            '"HR technology" "guest post guidelines" recruitment',
+            '"staffing industry" "write for us" recruitment',
+            '"job search tips" "submit a guest post"',
+            '"employment portal" "add listing" directory',
+            '"remote jobs" "submit job board" directory',
+            '"work from home jobs" portal directory submit',
+            '"campus placement" "submit website" directory',
+            '"off campus jobs" "submit article" careers blog',
+            '"apprenticeship portal" submit website directory',
+            '"government jobs" resource page suggest site',
+            '"job alert website" submit RSS feed directory',
+            '"career blog" author guidelines submit story',
+            '"job board" "advertise your jobs" free listing',
+            '"recruitment website" "partner directory" submit',
+            '"employment services" member directory website',
+            '"career website" "resource links" suggest a site',
+            '"job search blog" become a contributor',
+            '"workforce development" resource directory submit'
         ],
         "education": [
             '"education website directory" submit education site',
@@ -5288,10 +5348,15 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
     # Search up to three distinct Google/public-web queries per batch. This is
     # what makes Generate More discover a larger, new set instead of cycling
     # one broad phrase and returning the same curated shortlist.
-    query_count = min(3, len(variants))
+    # Twenty distinct search intents per run. Each provider query can return
+    # up to 10 organic pages, so one run can inspect up to 200 candidate URLs.
+    # Generate More advances to the next query window instead of replaying the
+    # same three searches.
+    query_count = min(20, len(variants))
     queries = []
+    query_start = batch * query_count
     for offset in range(query_count):
-        variant = variants[(batch * query_count + offset) % len(variants)]
+        variant = variants[(query_start + offset) % len(variants)]
         search_query = " ".join(
             part for part in [topic_query, variant, market, "-site:" + target_domain]
             if part
@@ -5309,16 +5374,35 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
             "query": search_query,
             "url": "https://www.google.com/search?q=" + quote(search_query, safe="")
         })
+
+    # Run searches concurrently so larger result batches are practical. Keep
+    # the result ordering deterministic and isolate individual provider errors.
+    def _run_one_backlink_search(search_query):
         try:
-            organic_items, provider, provider_note = _search_organic_web(search_query, country, 10)
+            return _search_organic_web(search_query, country, 10)
+        except HTTPException as exc:
+            return ([], "Public search unavailable",
+                    str(exc.detail or "Public search is temporarily unavailable."))
+        except Exception:
+            return ([], "Public search unavailable", "A search provider failed for this query.")
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        future_by_query = {
+            search_query: executor.submit(_run_one_backlink_search, search_query)
+            for search_query in queries
+        }
+        for search_query in queries:
+            future = future_by_query[search_query]
+            try:
+                organic_items, provider, provider_note = future.result(timeout=55)
+            except concurrent.futures.TimeoutError:
+                organic_items, provider, provider_note = (
+                    [], "Public search timed out", "This query did not return before the batch timeout."
+                )
             providers.append(provider)
             provider_notes.append(provider_note)
-        except HTTPException as exc:
-            providers.append("Public search unavailable")
-            provider_notes.append(str(exc.detail or "Public search is temporarily unavailable."))
-            organic_items = []
 
-        for result in organic_items:
+            for result in organic_items:
             candidate = str(result.get("url") or "").strip() if isinstance(result, dict) else ""
             parsed = urlparse(candidate)
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -5375,9 +5459,9 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
                 "relevance": relevance_note,
                 "niche_match": True
             })
-            if len(search_candidates) >= 30:
+            if len(search_candidates) >= 100:
                 break
-        if len(search_candidates) >= 30:
+        if len(search_candidates) >= 100:
             break
 
     return {
@@ -5398,8 +5482,12 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
         "google_search_url": google_search_urls[0]["url"] if google_search_urls else None,
         "provider": ", ".join(dict.fromkeys(providers)) if providers else "Curated platform list only",
         "provider_note": " ".join(dict.fromkeys(provider_notes))[:1200],
+        "queries_searched": len(queries),
+        "raw_candidate_capacity": len(queries) * 10,
+        "unique_search_candidates": len(search_candidates),
         "has_more": True,
-        "notice": "Curated platforms are shown only when their listed use or niche tags match the selected category/site topic; broad article publishers are separately labelled. Search candidates are included only when the result title/snippet shows a matching submission format and topic signal. Google results are retrieved inside the app only when the optional SerpApi Google key is configured; otherwise the app uses free public search and supplies direct Google query links. No submission, dofollow link, price or placement is guaranteed."
+        "next_batch": batch + 1,
+        "notice": "Each run searches up to 20 distinct queries (up to 200 raw organic URLs) and returns up to 100 unique, niche-matched search candidates, plus matching curated platforms. Generate More advances to the next query window. Actual returned counts depend on search-provider coverage, duplicates and relevance filtering. Google result fetching inside the app requires a configured Google or SerpApi key; without one the app uses free public search and provides direct Google query links. No submission, dofollow link, price or placement is guaranteed."
     }
 
 
