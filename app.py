@@ -4094,7 +4094,7 @@ def _duckduckgo_search(query: str, country: str, limit: int = 10):
         }
     )
     try:
-        with urlopen(html_request, timeout=14) as response:
+        with urlopen(html_request, timeout=8) as response:
             raw = response.read(2_000_000).decode('utf-8', 'replace')
         parser = DuckDuckGoResultsParser()
         parser.feed(raw)
@@ -4118,7 +4118,7 @@ def _duckduckgo_search(query: str, country: str, limit: int = 10):
         method='POST'
     )
     try:
-        with urlopen(lite_request, timeout=14) as response:
+        with urlopen(lite_request, timeout=8) as response:
             raw = response.read(2_000_000).decode('utf-8', 'replace')
         parser = DuckDuckGoLiteResultsParser()
         parser.feed(raw)
@@ -4141,7 +4141,7 @@ def _bing_rss_search(query: str, limit: int = 10):
         }
     )
     try:
-        with urlopen(request, timeout=14) as response:
+        with urlopen(request, timeout=8) as response:
             raw = response.read(2_000_000)
         root = ET.fromstring(raw)
     except (HTTPError, URLError, TimeoutError, socket.timeout, ET.ParseError):
@@ -5352,7 +5352,7 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
     # up to 10 organic pages, so one run can inspect up to 200 candidate URLs.
     # Generate More advances to the next query window instead of replaying the
     # same three searches.
-    query_count = min(20, len(variants))
+    query_count = min(25, len(variants))
     queries = []
     query_start = batch * query_count
     for offset in range(query_count):
@@ -5459,9 +5459,9 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
                     "relevance": relevance_note,
                     "niche_match": True
                 })
-                if len(search_candidates) >= 100:
+                if len(search_candidates) >= 150:
                     break
-        if len(search_candidates) >= 100:
+        if len(search_candidates) >= 150:
             break
 
     return {
@@ -5487,7 +5487,7 @@ def free_backlink_site_directory(url: str, request: FastAPIRequest,
         "unique_search_candidates": len(search_candidates),
         "has_more": True,
         "next_batch": batch + 1,
-        "notice": "Each run searches up to 20 distinct queries (up to 200 raw organic URLs) and returns up to 100 unique, niche-matched search candidates, plus matching curated platforms. Generate More advances to the next query window. Actual returned counts depend on search-provider coverage, duplicates and relevance filtering. Google result fetching inside the app requires a configured Google or SerpApi key; without one the app uses free public search and provides direct Google query links. No submission, dofollow link, price or placement is guaranteed."
+        "notice": "Each run searches up to 25 distinct queries (up to 250 raw organic URLs) and returns up to 150 unique, niche-matched search candidates, plus matching curated platforms. Generate More advances to the next query window. Actual returned counts depend on search-provider coverage, duplicates and relevance filtering. Google result fetching inside the app requires a configured Google or SerpApi key; without one the app uses free public search and provides direct Google query links. No submission, dofollow link, price or placement is guaranteed."
     }
 
 
