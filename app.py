@@ -4993,7 +4993,7 @@ def _backlink_niche_profile(topic: str):
                 if alias in raw:
                     hit = True
                     break
-            elif alias in words or (len(alias) >= 8 and alias in compact):
+            elif alias in words or (len(alias) >= 4 and alias in compact):
                 hit = True
                 break
         if hit:
