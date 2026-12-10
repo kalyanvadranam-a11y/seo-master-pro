@@ -1316,7 +1316,7 @@ function renderSocialMediaResults(result){
  ].filter(Boolean);
  document.getElementById('socialmedia-output').innerHTML=blocks.join('')||'<div class="empty">The AI did not return any copy. Generate a new version.</div>';
  document.getElementById('socialmedia-results').classList.remove('hidden');
- document.getElementById('socialmedia-result-caption').textContent='Version '+(result.variation||socialContentVariation)+' · '+(result.media&&result.media.filename?result.media.filename:'Uploaded media')+' · '+(result.generated_at||'');
+ document.getElementById('socialmedia-result-caption').textContent='Version '+(result.variation||socialContentVariation)+' · Model: '+(result.model_used||'Gemini')+' · '+(result.media&&result.media.filename?result.media.filename:'Uploaded media')+' · '+(result.generated_at||'');
  document.getElementById('socialmedia-new').disabled=false;
 }
 function socialMediaFullText(){
@@ -1333,7 +1333,7 @@ function socialMediaFullText(){
   ['YOUTUBE HASHTAGS',(h.youtube||[]).join(' ')],['LINKEDIN HASHTAGS',(h.linkedin||[]).join(' ')],
   ['TIKTOK HASHTAGS',(h.tiktok||[]).join(' ')],['THREADS HASHTAGS',(h.threads||[]).join(' ')],
   ['X HASHTAGS',(h.x||[]).join(' ')],['PINTEREST HASHTAGS',(h.pinterest||[]).join(' ')],
-  ['HASHTAG NOTE',d.hashtag_note],['HASHTAG STATUS',d.hashtag_status]
+  ['HASHTAG NOTE',d.hashtag_note],['HASHTAG STATUS',d.hashtag_status],['MODEL USED',d.model_used],['MODELS TRIED',(d.models_tried||[]).join(', ')]
  ];
  return sections.filter(x=>x[1]&&socialText(x[1]).trim()).map(x=>x[0]+'\n'+socialText(x[1])).join('\n\n');
 }
