@@ -142,6 +142,7 @@
    <label for="domain-max-pages" style="font-weight:650">Pages to sample per website</label>
    <select id="domain-max-pages" class="field"><option value="10">10 pages</option><option value="15" selected>15 pages</option><option value="20">20 pages</option><option value="25">25 pages</option></select>
    <button id="domain-compare-button" class="btn" onclick="runDomainIntelligence()">Analyze whole domains</button>
+   <button class="btn secondary" onclick="loadSeoToolCompetitors()">Compare Ubersuggest, Semrush & Ahrefs</button>
    <button class="btn secondary" onclick="clearDomainIntelligence()">Clear</button>
   </div>
   <div id="domain-intelligence-status" class="status" aria-live="polite"></div>
@@ -1415,6 +1416,12 @@ function resetSocialMediaGenerator(){
 }
 
 
+function loadSeoToolCompetitors(){
+ document.getElementById('domain-own-url').value='https://ubersuggest.com/en';
+ document.getElementById('domain-competitor-urls').value='https://www.semrush.com\\nhttps://ahrefs.com';
+ document.getElementById('domain-max-pages').value='25';
+ runDomainIntelligence();
+}
 let domainIntelligenceData=null;
 function renderDomainIntelligence(data){
  domainIntelligenceData=data;
